@@ -24,7 +24,8 @@
  *
  * Usage: trustee <party> [nparties = XI2] [port base = 14000] [ciphertexts = 4]
  * [mode [dir]], mode one of test (the default), selftest, keygen (write
- * <dir>/pk.bin and <dir>/share-P<party>.bin) and decrypt (decrypt
+ * <dir>/pk-P<party>.bin, the key as this trustee saw it opened, and
+ * <dir>/share-P<party>.bin) and decrypt (decrypt
  * <dir>/mixed.bin with proofs, write <dir>/tally-P<party>.bin and the proofs
  * <dir>/dproofs-P<party>.bin, or no tally if a proof fails). Environment:
  * KARUTA_MPC=abort, KARUTA_BATCH (preprocessing batch
@@ -1236,9 +1237,11 @@ int main(int argc, char *argv[]) {
 		/* the public key and this trustee's shares, from key generation */
 		nmod_poly_struct *sh;
 		int nsh;
-		if (!io_read_pk((dir + "/pk.bin").c_str(), &pk)
+		if (!io_read_agreed_pk(dir.c_str(), nparties, &pk)
 				|| !io_read_polys(share_file.c_str(), &sh, &nsh) || nsh != 2 * BGV_K) {
-			fprintf(stderr, "trustee %d: cannot read the key from %s\n", me, dir.c_str());
+			fprintf(stderr, "trustee %d: cannot read the key from %s (a public key "
+					"agreed by enough trustees, and this trustee's shares)\n", me,
+					dir.c_str());
 			return 1;
 		}
 		for (int i = 0; i < 2 * BGV_K; i++) poly_to_shares(sk, i * RING_N, &sh[i]);
@@ -1318,7 +1321,8 @@ int main(int argc, char *argv[]) {
 		} else {
 			wok = 0;
 		}
-		if (me == 0) wok = wok && io_write_pk((dir + "/pk.bin").c_str(), &pk);
+		/* every trustee attests the key it saw opened */
+		wok = wok && io_write_pk((dir + "/pk-P" + std::to_string(me) + ".bin").c_str(), &pk);
 		for (auto& x : sh) {
 			if (x.alloc) sodium_memzero(x.coeffs, sizeof(*x.coeffs) * x.alloc);
 			ring_clear(&x);

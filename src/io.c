@@ -149,6 +149,55 @@ int io_read_pk(const char *path, bgv_pk_t *pk) {
 	return ok;
 }
 
+static int pk_equal(const bgv_pk_t *a, const bgv_pk_t *b) {
+	for (int i = 0; i < BGV_K; i++) {
+		for (int j = 0; j < BGV_K; j++) {
+			if (!nmod_poly_equal(a->A[i][j], b->A[i][j])) {
+				return 0;
+			}
+		}
+		if (!nmod_poly_equal(a->b[i], b->b[i])) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+int io_read_agreed_pk(const char *dir, int n, bgv_pk_t *pk) {
+	char p[4096];
+	const int need = n - (n - 1) / 3;
+	bgv_pk_t *keys = malloc(sizeof(bgv_pk_t) * n);
+	char *have = calloc(n, 1);
+	int best = 0;
+
+	for (int i = 0; i < n; i++) {
+		bgv_pk_init(&keys[i]);
+		snprintf(p, sizeof(p), "%s/pk-P%d.bin", dir, i);
+		have[i] = io_read_pk(p, &keys[i]);
+	}
+	for (int i = 0; i < n && best < need; i++) {
+		int agree = 0;
+		for (int j = 0; j < n && have[i]; j++) {
+			agree += have[j] && pk_equal(&keys[i], &keys[j]);
+		}
+		if (agree >= need) {
+			best = agree;
+			for (int r = 0; r < BGV_K; r++) {
+				for (int c = 0; c < BGV_K; c++) {
+					nmod_poly_set(pk->A[r][c], keys[i].A[r][c]);
+				}
+				nmod_poly_set(pk->b[r], keys[i].b[r]);
+			}
+		}
+	}
+	for (int i = 0; i < n; i++) {
+		bgv_pk_clear(&keys[i]);
+	}
+	free(keys);
+	free(have);
+	return best;
+}
+
 int io_write_cts(const char *path, const bgv_ct_t *c, int n) {
 	FILE *f = open_write(path, IO_CTS, (uint32_t) n);
 	int ok = f != NULL;

@@ -28,6 +28,16 @@ extern "C" {
 int io_write_pk(const char *path, const bgv_pk_t *pk);
 int io_read_pk(const char *path, bgv_pk_t *pk);	/* pk initialised */
 
+/* The election's public key, as the trustees attest it: after key
+ * generation each of the n trustees writes the key it saw opened to
+ * <dir>/pk-P<i>.bin. io_read_agreed_pk accepts a key only if at least
+ * n - t of those files (t = (n - 1) / 3, the robust backend's threshold)
+ * hold exactly it: the honest trustees, at least n - t, all hold the same
+ * key, and a corrupt trustee, or a file replaced, can neither make another
+ * key agreed nor keep theirs from it. Returns the number of trustees
+ * agreeing, or 0 (pk initialised). */
+int io_read_agreed_pk(const char *dir, int n, bgv_pk_t *pk);
+
 int io_write_cts(const char *path, const bgv_ct_t *c, int n);
 /* Allocates and initialises *c; free with io_free_cts. */
 int io_read_cts(const char *path, bgv_ct_t **c, int *n);

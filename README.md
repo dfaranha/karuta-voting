@@ -55,7 +55,7 @@ To regenerate a parameter header: `cd params && sage lnp-tbox-codegen.sage shuff
 
 ## Status (2026-10-24)
 
-Everything below passes on the current design: `make test` (31 checks, a collusion test of Π_TShort and 15 tampered boards), the 16 GOD fault tests (with and without PRSS), `make validate`, and elections at τ = 4, 8 and 64 whose decrypted ballots are exactly the votes cast.
+Everything below passes on the current design: `make test` (31 checks, a collusion test of Π_TShort and 18 tampered boards), the 16 GOD fault tests (with and without PRSS), `make validate`, and elections at τ = 4, 8 and 64 whose decrypted ballots are exactly the votes cast.
 
 | Part | State |
 |---|---|
@@ -110,14 +110,14 @@ On an Intel i7-10510U laptop, every process single-threaded, the 4 trustees as 4
 ## End to end
 
 `scripts/e2e.sh τ` runs an election on localhost, every process single-threaded:
-1. **Key generation:** the 4 trustees generate the key (MPC). `pk.bin` is published; each trustee keeps `share-P<i>.bin`, which a deployment would encrypt at rest.
+1. **Key generation:** the 4 trustees generate the key (MPC). Each publishes the key it saw opened, `pk-P<i>.bin`, and keeps its shares, `share-P<i>.bin` (mode 0600; a deployment would also encrypt them at rest). Voters, verifiers and the trustees themselves use only a key that at least n − t = 3 trustees' files agree on (`io_read_agreed_pk`): the honest trustees all hold the same key, and one corrupt trustee, or one file replaced, can neither substitute a key nor block the honest one. In a deployment these would be signed entries on the board.
 2. **Voting:** each of τ voters picks one of 8 candidates, j, and casts Enc(pk, X^j) with a Π_Ballot proof bound to the election and the voter's credential; the bulletin board verifies it.
 3. **Mixing:** 4 mix servers shuffle in turn, each Π_Shuffle proof verified before the next server runs (`build/e2e cast`). The board is published as files: `election.bin` (the election's identifier), `credentials.bin` (each voter's credential), `ballots.bin` and `ballot-proofs.bin`, then per server s its output `mix-<s>.bin` and proof `shuffle-<s>.bin`; `mixed.bin` is the last output.
 4. **Verification of the board:** every proof is checked again from the files alone, and `mixed.bin` must be the last server's output (`build/e2e verify`), as every trustee must before decrypting: the trustees' MPC assumes well-formed ciphertexts, with noise below B_Dec.
 5. **Decryption:** the trustees decrypt `mixed.bin` with Π*ModConv, and prove the plaintexts with one Π_TShort proof per batch of 4, verified; each writes `tally-P<i>.bin` and its proofs `dproofs-P<i>.bin`, and writes no tally if a proof fails.
 6. **Check:** every trustee's decryption proofs must verify against `mixed.bin`, and its plaintexts must be exactly the votes cast, as multisets (`build/e2e check`; `votes.bin` is a test oracle only).
 
-`scripts/test-board.sh` (part of `make test`) tampers with copies of the files, one at a time (the ballots given to the trustees in cast order, ballots attributed to other voters or another election, a mix output, a proof changed, truncated or missing, a plaintext), and checks that `e2e verify` or `e2e check` rejects each.
+`scripts/test-board.sh` (part of `make test`) tampers with copies of the files, one at a time (the public key replaced or missing in two trustees' files, the ballots given to the trustees in cast order, ballots attributed to other voters or another election, a mix output, a proof changed, truncated or missing, a plaintext), and checks that `e2e verify` or `e2e check` rejects each; a key replaced in one trustee's file only must still be accepted, outvoted by the others.
 
 | τ = 64, localhost | |
 |---|---|

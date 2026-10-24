@@ -9,7 +9,8 @@
  *       tau voters each pick a candidate j and cast Enc(pk, X^j) with a
  *       Pi_Ballot proof, which the bulletin board verifies; then XI1 mix
  *       servers in turn shuffle the batch with a Pi_Shuffle proof, each
- *       verified before the next server runs. Reads <dir>/pk.bin; writes
+ *       verified before the next server runs. Reads the public key the
+ *       trustees agree on (<dir>/pk-P<i>.bin, see io_read_agreed_pk); writes
  *       the bulletin board: <dir>/election.bin (the election's identifier,
  *       random), credentials.bin (each voter's credential, here a stand-in
  *       derived from the voter's index; a deployment would use the voter's
@@ -120,9 +121,8 @@ static void *cast(void *arg) {
 	ballot_setup();
 	shuffle_setup();
 	bgv_pk_init(&pk);
-	path(p, sizeof(p), "pk.bin");
-	if (!io_read_pk(p, &pk)) {
-		fprintf(stderr, "e2e: cannot read %s\n", p);
+	if (!io_read_agreed_pk(dir, XI2, &pk)) {
+		fprintf(stderr, "e2e: no public key agreed by enough trustees in %s\n", dir);
 		status = 1;
 		return NULL;
 	}
@@ -238,12 +238,13 @@ static void *verify(void *arg) {
 	ballot_setup();
 	shuffle_setup();
 	bgv_pk_init(&pk);
-	path(p, sizeof(p), "pk.bin");
-	ok = io_read_pk(p, &pk);
+	ok = io_read_agreed_pk(dir, XI2, &pk) > 0;
+	printf("board: %s\n", ok ? "public key agreed by enough trustees"
+			: "NO PUBLIC KEY AGREED BY ENOUGH TRUSTEES");
 	path(p, sizeof(p), "ballots.bin");
 	ok = ok && io_read_cts(p, &in, &nin) && nin == tau;
 	if (!ok) {
-		fprintf(stderr, "e2e: cannot read pk.bin, or %d ballots from ballots.bin\n", tau);
+		fprintf(stderr, "e2e: no agreed public key, or not %d ballots in ballots.bin\n", tau);
 	}
 
 	/* every ballot proof, under the election and its voter's credential */
@@ -321,8 +322,7 @@ static int verify_decryption(const nmod_poly_struct *tally, int nt) {
 
 	tshort_setup();
 	bgv_pk_init(&pk);
-	path(p, sizeof(p), "pk.bin");
-	ok = io_read_pk(p, &pk);
+	ok = io_read_agreed_pk(dir, XI2, &pk) > 0;
 	path(p, sizeof(p), "mixed.bin");
 	ok = ok && io_read_cts(p, &cts, &ncts) && ncts == nt && nt > 0;
 	uint64_t words = 0;

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # An election end to end on localhost (Phase 4): e2e.sh [tau = 16] [dir].
-#   1. 4 trustees generate the key (MPC): pk.bin, share-P<i>.bin;
+#   1. 4 trustees generate the key (MPC): each writes the key it saw opened,
+#      pk-P<i>.bin, and its shares, share-P<i>.bin; voters and verifiers
+#      use the key at least 3 of them agree on;
 #   2. tau voters cast ballots with Pi_Ballot proofs, and XI1 = 4 mix servers
 #      shuffle with Pi_Shuffle proofs, each verified (build/e2e cast); the
 #      ciphertexts and proofs are published as files (the bulletin board);

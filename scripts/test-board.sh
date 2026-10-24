@@ -33,8 +33,21 @@ case_() {
     if [ $r = 1 ]; then echo "rejected: $1"; else echo "NOT REJECTED: $1"; fail=1; fi
 }
 
+# accepted <description> <command on $work, that tampers>: the board must
+# still verify (the change is outvoted)
+accepted() {
+    rm -rf "$work"
+    cp -r "$src" "$work"
+    eval "$2"
+    if "$e2e" verify "$work" "$tau" > /dev/null 2>&1; then echo "still accepted: $1"
+    else echo "WRONGLY REJECTED: $1"; fail=1; fi
+}
+
 "$e2e" verify "$src" "$tau" > /dev/null && "$e2e" check "$src" tally-P0.bin dproofs-P0.bin > /dev/null \
     || { echo "the untampered election does not verify"; exit 1; }
+case_ "the public key replaced in two trustees' files" 'flip "$work/pk-P0.bin" 100; flip "$work/pk-P1.bin" 100' verify
+case_ "the public key missing from two trustees' files" 'rm "$work/pk-P2.bin" "$work/pk-P3.bin"' verify
+accepted "the public key replaced in one trustee's file" 'flip "$work/pk-P3.bin" 100'
 case_ "the trustees given the ballots in cast order" 'cp "$work/ballots.bin" "$work/mixed.bin"' verify
 case_ "the trustees given a shuffle's input" 'cp "$work/mix-3.bin" "$work/mixed.bin"' verify
 case_ "a mix server's output changed" 'flip "$work/mix-2.bin" 100' verify

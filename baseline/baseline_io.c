@@ -66,8 +66,8 @@ typedef struct {
 static int load(election_t *e, const char *dir) {
 	char p[4096];
 	bgv_pk_init(&e->pk);
-	snprintf(p, sizeof(p), "%s/pk.bin", dir);
-	if (!io_read_pk(p, &e->pk)) return fprintf(stderr, "cannot read %s\n", p), 0;
+	if (!io_read_agreed_pk(dir, XI2, &e->pk))
+		return fprintf(stderr, "no public key agreed by enough trustees in %s\n", dir), 0;
 	snprintf(p, sizeof(p), "%s/mixed.bin", dir);
 	if (!io_read_cts(p, &e->cts, &e->ncts)) return fprintf(stderr, "cannot read %s\n", p), 0;
 	return 1;
@@ -298,8 +298,8 @@ static int check(const char *dir, const char *dout, const char *out, int fs) {
 	int ncts, bad = 0;
 
 	bgv_pk_init(&pk);
-	snprintf(p, sizeof(p), "%s/pk.bin", dir);
-	if (!io_read_pk(p, &pk)) return fprintf(stderr, "cannot read %s\n", p), 1;
+	if (!io_read_agreed_pk(dir, XI2, &pk))
+		return fprintf(stderr, "no public key agreed by enough trustees in %s\n", dir), 1;
 	snprintf(p, sizeof(p), "%s/mixed.bin", dir);
 	if (!io_read_cts(p, &cts, &ncts)) return fprintf(stderr, "cannot read %s\n", p), 1;
 	if (ncts % TS_WD != 0) return fprintf(stderr, "%d ciphertexts: not a multiple of %d\n", ncts, TS_WD), 1;
