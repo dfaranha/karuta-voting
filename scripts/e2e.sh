@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# An election end to end on localhost (Phase 4): e2e.sh [tau = 16] [dir].
+#   1. 4 trustees generate the key (MPC): pk.bin, share-P<i>.bin;
+#   2. tau voters cast ballots with Pi_Ballot proofs, and XI1 = 4 mix servers
+#      shuffle with Pi_Shuffle proofs, each verified (build/e2e cast);
+#   3. the trustees decrypt the mixed batch with Pi*_ModConv and prove each
+#      plaintext with Pi_TShort (MPC): tally-P<i>.bin;
+#   4. every trustee's plaintexts must be exactly the votes cast.
+# Everything is single-threaded per process; the trustees are 4 processes.
+# KARUTA_MPC and KARUTA_CHEAT apply to the trustees as in run-trustees.sh.
+set -e
+root=$(cd "$(dirname "$0")/.." && pwd)
+tau=${1:-16}
+dir=$(mkdir -p "${2:-$root/build/election}" && cd "${2:-$root/build/election}" && pwd)
+rm -f "$dir"/*.bin
+now() { date +%s.%N; }
+# run the trustees and filter their report, keeping the trustees' exit status
+# (not grep's): set -e then stops the election if a trustee run failed
+trustees() {
+    local out rc=0
+    out=$("$root/scripts/run-trustees.sh" "$@") || rc=$?
+    printf '%s\n' "$out" | grep -v "^robust: eliminated {};" || true
+    return $rc
+}
+t0=$(now)
+echo "== key generation (trustees)"
+trustees 4 0 "${KARUTA_PORT:-14000}" keygen "$dir"
+t1=$(now)
+echo "== voting and mixing (tau = $tau)"
+"$root/build/e2e" cast "$dir" "$tau"
+t2=$(now)
+echo "== decryption (trustees)"
+trustees 4 "$tau" "${KARUTA_PORT:-14000}" decrypt "$dir"
+t3=$(now)
+echo "== check"
+# only the honest trustees' plaintexts are checked: a deviating trustee may
+# crash, go silent, never start, or be eliminated and stop
+stop=-1
+[[ "${KARUTA_CHEAT:-}" =~ ^([0-9]+): ]] && stop=${BASH_REMATCH[1]}
+rc=0
+for p in 0 1 2 3; do
+    [ $p = $stop ] && continue
+    printf "trustee %d: " $p
+    "$root/build/e2e" check "$dir" tally-P$p.bin || rc=1
+done
+awk -v a=$t0 -v b=$t1 -v c=$t2 -v d=$t3 -v n=$tau 'BEGIN {
+    printf "wall clock: key generation %.1f s, voting and mixing %.1f s, decryption %.1f s (%.1f s per ballot)\n", b - a, c - b, d - c, (d - c) / n }'
+exit $rc
