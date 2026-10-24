@@ -2,7 +2,7 @@
 
 This is an implementation of the re-encryption mix-net without noise flooding of Kimura and Aranha, "More Efficient Lattice-Based Re-Encryption Mix-Nets Without Noise Flooding". The plan and the map of reused code are in `BUILDING-BLOCKS.md`.
 
-Code from the other repositories in `~/projects/mixnets` is copied here and adapted, and those repositories are never modified. LaZer, MP-SPDZ and the lattice-estimator are git submodules in `third_party/`; LaZer and MP-SPDZ point at branches of forks that carry the patches listed in `third_party/PATCHES-lazer.md` and `third_party/PATCHES-MP-SPDZ.md`. Only LaZer's prebuilt HEXL and Falcon objects come from `../lazer`.
+Code from the other repositories in `~/projects/mixnets` is copied here and adapted, and those repositories are never modified. LaZer, MP-SPDZ and the lattice-estimator are git submodules in `third_party/`; LaZer and MP-SPDZ point at branches of forks that carry the patches listed in `third_party/PATCHES-lazer.md` and `third_party/PATCHES-MP-SPDZ.md`. LaZer's HEXL and Falcon dependencies are built inside its submodule, by its own Makefile.
 
 ## Layout
 
@@ -37,7 +37,7 @@ Code from the other repositories in `~/projects/mixnets` is copied here and adap
 ```
 git submodule update --init       # LaZer, MP-SPDZ, lattice-estimator (not recursive)
 git -C third_party/MP-SPDZ submodule update --init deps/SimpleOT deps/SimplestOT_C deps/simde deps/sse2neon deps/secure-join
-make            # needs FLINT, GMP, MPFR, and ../lazer built once (for its HEXL and Falcon objects)
+make            # needs FLINT, GMP, MPFR, libsodium, OpenSSL, Boost, cmake and unzip (HEXL is built once, a few minutes)
 make test       # the three test binaries, the CheckBound self-test, one ballot on each MPC backend
 make test-god   # the robust backend with one trustee deviating in each of fifteen ways
 make e2e TAU=16 # an election end to end (scripts/e2e.sh)

@@ -13,14 +13,13 @@ HEADERS = $(wildcard $(SRC)/*.h)
 
 # LaZer, for the LNP proofs: the submodule third_party/lazer (branch
 # tbox-fixes of dfaranha/lazer, changes in third_party/PATCHES-lazer.md). Its
-# HEXL and Falcon objects are taken prebuilt from the LaZer checkout next to
-# this folder, which is never modified.
-LAZER_UP  ?= $(abspath ../lazer)
+# own Makefile builds HEXL (with cmake) and Falcon inside the submodule; this
+# one compiles LaZer itself.
 LAZER_DIR  = third_party/lazer
-FALCON_DIR = $(LAZER_UP)/third_party/Falcon-impl-20211101
-HEXL_LIB  ?= $(firstword $(wildcard $(LAZER_UP)/third_party/hexl-development/build/hexl/lib/libhexl.a \
-                                    $(LAZER_UP)/third_party/hexl-development/build/hexl/lib64/libhexl.a))
+FALCON_DIR = $(LAZER_DIR)/third_party/Falcon-impl-20211101
+HEXL_DIR   = $(LAZER_DIR)/third_party/hexl-development
 LAZER_LIB  = $(BUILD)/liblazer.a
+HEXL_LIB   = $(BUILD)/libhexl.a
 LAZER_LIBS = $(LAZER_LIB) $(HEXL_LIB) -lmpfr -lstdc++
 
 # MP-SPDZ, for the trustees' MPC: the submodule third_party/MP-SPDZ (branch
@@ -48,11 +47,21 @@ $(BUILD):
 $(LAZER_DIR)/lazer.h: $(LAZER_DIR)/src/lazer-in1.h $(LAZER_DIR)/src/lazer-in2.h $(LAZER_DIR)/src/moduli.h $(LAZER_DIR)/config.h
 	$(MAKE) -C $(LAZER_DIR) lazer.h
 
-$(LAZER_LIB): $(wildcard $(LAZER_DIR)/src/*.c $(LAZER_DIR)/src/*.h) $(LAZER_DIR)/lazer.h | $(BUILD)
+# LaZer's third-party parts, built once in the submodule by its own Makefile:
+# HEXL (unzipped and built with cmake), its wrapper src/hexl_static.o and
+# Falcon's objects (its liblazer.a itself is not used)
+$(LAZER_DIR)/liblazer.a: $(LAZER_DIR)/lazer.h
+	$(MAKE) -C $(LAZER_DIR) liblazer.a
+
+# HEXL installs into lib or lib64 depending on the system
+$(HEXL_LIB): $(LAZER_DIR)/liblazer.a | $(BUILD)
+	cp $$(ls $(HEXL_DIR)/build/hexl/lib*/libhexl.a | head -n 1) $@
+
+$(LAZER_LIB): $(wildcard $(LAZER_DIR)/src/*.c $(LAZER_DIR)/src/*.h) $(LAZER_DIR)/lazer.h $(HEXL_LIB) | $(BUILD)
 	$(CC) -O3 -g -march=native -mtune=native -DNDEBUG -DFALCON_FPNATIVE -DFALCON_AVX2 -DFALCON_FMA \
 		-I$(FALCON_DIR) -I$(LAZER_DIR) -c -o $(BUILD)/lazer.o $(LAZER_DIR)/src/lazer.c
 	rm -f $@
-	ar rcs $@ $(BUILD)/lazer.o $(LAZER_UP)/src/hexl_static.o $(FALCON_DIR)/*_static.o
+	ar rcs $@ $(BUILD)/lazer.o $(LAZER_DIR)/src/hexl_static.o $(FALCON_DIR)/*_static.o
 
 $(BUILD)/test_core: $(SRC)/test_core.c $(CORE) $(SUPPORT) $(HEADERS) | $(BUILD)
 	$(CC) $(CFLAGS) $(SRC)/test_core.c $(CORE) $(SUPPORT) -o $@ $(LIBS)
