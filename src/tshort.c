@@ -12,7 +12,7 @@
 #include "sha.h"
 #include "fastrandombytes.h"
 
-/* Commitment key: A1 = [1 a] (1 x m0), A2 = [0 I_3 A2'] (3 x m0). */
+/* Commitment key: A1 = [1 a] (1 x m0), A2 = [0 I_(n_Y) A2'] (n_Y x m0). */
 static nmod_poly_t key_a[TS_M0 - 1];
 static nmod_poly_t key_A2p[TS_ROWS][TS_M0 - 1 - TS_ROWS];
 
@@ -24,6 +24,12 @@ uint64_t tshort_bc(void) {
 	bgv_bounds_t b;
 	bgv_bounds(&b, XI1);
 	return ((uint64_t) 1 << TS_LOG_BC) - 2 * TS_OMEGA * b.bE;
+}
+
+double tshort_mrej(int nb) {
+	const double bk = (double) ((uint64_t) 1 << TS_LOG_BK), bc = (double) ((uint64_t) 1 << TS_LOG_BC);
+	return pow(bk / (double) tshort_bk(), (double) TS_LK * RING_N)
+			* pow(bc / (double) tshort_bc(), (double) nb * RING_N);
 }
 
 void tshort_setup(void) {
@@ -58,31 +64,38 @@ void tshort_finish(void) {
 	}
 }
 
-/* W_i = sum_j A[i][j] y_s_j + p y_eps_i (i < K); W_K = <c1, y_s> + p y_E. */
-void tshort_apply_M(nmod_poly_t W[TS_ROWS], const bgv_pk_t *pk,
-		const bgv_ct_t *ct, nmod_poly_t y[TS_LW]) {
+/* Y_i = sum_j A[i][j] y_s_j + p y_eps_i (i < K); Y_(K+b) = <c1^(b), y_s> +
+ * p y_E^(b) for b < nb; the rest 0. */
+void tshort_apply_M(nmod_poly_t Y[TS_ROWS], const bgv_pk_t *pk,
+		const bgv_ct_t *cts, int nb, nmod_poly_t y[TS_LW]) {
 	for (int i = 0; i < BGV_K; i++) {
-		nmod_poly_scalar_mul_nmod(W[i], y[BGV_K + i], BGV_P);
+		nmod_poly_scalar_mul_nmod(Y[i], y[BGV_K + i], BGV_P);
 		for (int j = 0; j < BGV_K; j++) {
-			ring_addmul(W[i], pk->A[i][j], y[j]);
+			ring_addmul(Y[i], pk->A[i][j], y[j]);
 		}
 	}
-	nmod_poly_scalar_mul_nmod(W[BGV_K], y[TS_LK], BGV_P);
-	for (int j = 0; j < BGV_K; j++) {
-		ring_addmul(W[BGV_K], ct->c1[j], y[j]);
+	for (int b = 0; b < TS_WD; b++) {
+		if (b >= nb) {
+			nmod_poly_zero(Y[BGV_K + b]);
+			continue;
+		}
+		nmod_poly_scalar_mul_nmod(Y[BGV_K + b], y[TS_LK + b], BGV_P);
+		for (int j = 0; j < BGV_K; j++) {
+			ring_addmul(Y[BGV_K + b], cts[b].c1[j], y[j]);
+		}
 	}
 }
 
-/* t_0 = r_0 + sum_k a_k r_(1+k); t_(1+i) = r_(1+i) + sum_k A2'[i][k] r_(4+k)
- * + W_i. */
-void tshort_commit(nmod_poly_t t[1 + TS_ROWS], nmod_poly_t W[TS_ROWS],
+/* t_0 = r_0 + sum_k a_k r_(1+k); t_(1+i) = r_(1+i) + sum_k A2'[i][k]
+ * r_(1+n_Y+k) + Y_i. */
+void tshort_commit(nmod_poly_t t[1 + TS_ROWS], nmod_poly_t Y[TS_ROWS],
 		nmod_poly_t r[TS_M0]) {
 	nmod_poly_set(t[0], r[0]);
 	for (int k = 0; k < TS_M0 - 1; k++) {
 		ring_addmul(t[0], key_a[k], r[1 + k]);
 	}
 	for (int i = 0; i < TS_ROWS; i++) {
-		nmod_poly_add(t[1 + i], r[1 + i], W[i]);
+		nmod_poly_add(t[1 + i], r[1 + i], Y[i]);
 		for (int k = 0; k < TS_M0 - 1 - TS_ROWS; k++) {
 			ring_addmul(t[1 + i], key_A2p[i][k], r[1 + TS_ROWS + k]);
 		}
@@ -101,8 +114,8 @@ static void hash_poly(SHA256Context *sha, const nmod_poly_t a) {
 	SHA256Input(sha, buf, sizeof(buf));
 }
 
-void tshort_challenge(nmod_poly_t c, const bgv_pk_t *pk, const bgv_ct_t *ct,
-		const nmod_poly_t xp, nmod_poly_t t[1 + TS_ROWS]) {
+void tshort_challenge(nmod_poly_t c, const bgv_pk_t *pk, const bgv_ct_t *cts,
+		const nmod_poly_struct *xps, int nb, nmod_poly_t t[1 + TS_ROWS]) {
 	SHA256Context sha;
 	unsigned char seed[32];
 	prg_t prg;
@@ -116,11 +129,17 @@ void tshort_challenge(nmod_poly_t c, const bgv_pk_t *pk, const bgv_ct_t *ct,
 		}
 		hash_poly(&sha, pk->b[i]);
 	}
-	for (int j = 0; j < BGV_K; j++) {
-		hash_poly(&sha, ct->c1[j]);
+	{
+		const uint8_t nbb = (uint8_t) nb;
+		SHA256Input(&sha, &nbb, 1);
 	}
-	hash_poly(&sha, ct->c2);
-	hash_poly(&sha, xp);
+	for (int b = 0; b < nb; b++) {
+		for (int j = 0; j < BGV_K; j++) {
+			hash_poly(&sha, cts[b].c1[j]);
+		}
+		hash_poly(&sha, cts[b].c2);
+		hash_poly(&sha, &xps[b]);
+	}
 	for (int i = 0; i <= TS_ROWS; i++) {
 		hash_poly(&sha, t[i]);
 	}
@@ -145,6 +164,7 @@ void tshort_challenge(nmod_poly_t c, const bgv_pk_t *pk, const bgv_ct_t *ct,
 }
 
 void tshort_proof_init(tshort_proof_t *pf) {
+	pf->nb = 0;
 	ring_init(pf->c);
 	for (int i = 0; i < TS_LW; i++) {
 		ring_init(pf->z[i]);
@@ -175,15 +195,21 @@ static int in_range(const nmod_poly_t a, uint64_t B) {
 	return 1;
 }
 
-int tshort_verify(const tshort_proof_t *pf, const bgv_pk_t *pk,
-		const bgv_ct_t *ct, const nmod_poly_t xp) {
-	nmod_poly_t W[TS_ROWS], t[1 + TS_ROWS], nu, cc, tmp;
-	int ok = 1;
+/* The ranges of z and r, and u = Com(M z - c nu; r) for the batch, with
+ * nu = (b, c2^(i) - x_p^(i)). Returns 0 if a range fails (u is then not
+ * computed). */
+static int recompute_t(nmod_poly_t u[1 + TS_ROWS], const tshort_proof_t *pf,
+		const bgv_pk_t *pk, const bgv_ct_t *cts, const nmod_poly_struct *xps) {
+	nmod_poly_t Y[TS_ROWS], nu, tmp;
+	const int nb = pf->nb;
+	int ok = nb >= 1 && nb <= TS_WD;
 
 	for (int i = 0; i < TS_LK && ok; i++) {
 		ok = in_range(pf->z[i], tshort_bk());
 	}
-	ok = ok && in_range(pf->z[TS_LK], tshort_bc());
+	for (int b = 0; b < nb && ok; b++) {
+		ok = in_range(pf->z[TS_LK + b], tshort_bc());
+	}
 	for (int i = 0; i < TS_M0 && ok; i++) {
 		ok = ring_norm_inf(pf->r[i]) <= 1;
 	}
@@ -191,37 +217,48 @@ int tshort_verify(const tshort_proof_t *pf, const bgv_pk_t *pk,
 		return 0;
 	}
 	for (int i = 0; i < TS_ROWS; i++) {
-		ring_init(W[i]);
-	}
-	for (int i = 0; i <= TS_ROWS; i++) {
-		ring_init(t[i]);
+		ring_init(Y[i]);
 	}
 	ring_init(nu);
-	ring_init(cc);
 	ring_init(tmp);
-	/* W = M z - c nu, nu = (b, c2 - x_p) */
-	tshort_apply_M(W, pk, ct, (nmod_poly_struct (*)[1]) pf->z);
-	for (int i = 0; i < TS_ROWS; i++) {
+	/* Y = M z - c nu */
+	tshort_apply_M(Y, pk, cts, nb, (nmod_poly_struct (*)[1]) pf->z);
+	for (int i = 0; i < BGV_K + nb; i++) {
 		if (i < BGV_K) {
 			nmod_poly_set(nu, pk->b[i]);
 		} else {
-			nmod_poly_sub(nu, ct->c2, xp);
+			nmod_poly_sub(nu, cts[i - BGV_K].c2, &xps[i - BGV_K]);
 		}
 		ring_mul(tmp, pf->c, nu);
-		nmod_poly_sub(W[i], W[i], tmp);
+		nmod_poly_sub(Y[i], Y[i], tmp);
 	}
-	tshort_commit(t, W, (nmod_poly_struct (*)[1]) pf->r);
-	tshort_challenge(cc, pk, ct, xp, t);
-	ok = nmod_poly_equal(cc, pf->c);
+	tshort_commit(u, Y, (nmod_poly_struct (*)[1]) pf->r);
 	for (int i = 0; i < TS_ROWS; i++) {
-		ring_clear(W[i]);
+		ring_clear(Y[i]);
+	}
+	ring_clear(nu);
+	ring_clear(tmp);
+	return 1;
+}
+
+int tshort_verify(const tshort_proof_t *pf, const bgv_pk_t *pk,
+		const bgv_ct_t *cts, const nmod_poly_struct *xps) {
+	nmod_poly_t t[1 + TS_ROWS], cc;
+	int ok;
+
+	for (int i = 0; i <= TS_ROWS; i++) {
+		ring_init(t[i]);
+	}
+	ring_init(cc);
+	ok = recompute_t(t, pf, pk, cts, xps);
+	if (ok) {
+		tshort_challenge(cc, pk, cts, xps, pf->nb, t);
+		ok = nmod_poly_equal(cc, pf->c);
 	}
 	for (int i = 0; i <= TS_ROWS; i++) {
 		ring_clear(t[i]);
 	}
-	ring_clear(nu);
 	ring_clear(cc);
-	ring_clear(tmp);
 	return ok;
 }
 
@@ -232,37 +269,21 @@ void tshort_key(nmod_poly_t a[TS_M0 - 1], nmod_poly_t A2p[TS_ROWS][TS_M0 - 1 - T
 }
 
 int tshort_check_with_t(const tshort_proof_t *pf, const bgv_pk_t *pk,
-		const bgv_ct_t *ct, const nmod_poly_t xp, nmod_poly_t t[1 + TS_ROWS]) {
-	nmod_poly_t W[TS_ROWS], u[1 + TS_ROWS], nu, tmp;
-	int ok = 1;
+		const bgv_ct_t *cts, const nmod_poly_struct *xps,
+		nmod_poly_t t[1 + TS_ROWS]) {
+	nmod_poly_t u[1 + TS_ROWS];
+	int ok;
 
-	for (int i = 0; i < TS_LK && ok; i++) ok = in_range(pf->z[i], tshort_bk());
-	ok = ok && in_range(pf->z[TS_LK], tshort_bc());
-	for (int i = 0; i < TS_M0 && ok; i++) ok = ring_norm_inf(pf->r[i]) <= 1;
-	if (!ok) return 0;
-	for (int i = 0; i < TS_ROWS; i++) ring_init(W[i]);
 	for (int i = 0; i <= TS_ROWS; i++) ring_init(u[i]);
-	ring_init(nu);
-	ring_init(tmp);
-	tshort_apply_M(W, pk, ct, (nmod_poly_struct (*)[1]) pf->z);
-	for (int i = 0; i < TS_ROWS; i++) {
-		if (i < BGV_K) nmod_poly_set(nu, pk->b[i]);
-		else nmod_poly_sub(nu, ct->c2, xp);
-		ring_mul(tmp, pf->c, nu);
-		nmod_poly_sub(W[i], W[i], tmp);
-	}
-	tshort_commit(u, W, (nmod_poly_struct (*)[1]) pf->r);
+	ok = recompute_t(u, pf, pk, cts, xps);
 	for (int i = 0; i <= TS_ROWS && ok; i++) ok = nmod_poly_equal(u[i], t[i]);
-	for (int i = 0; i < TS_ROWS; i++) ring_clear(W[i]);
 	for (int i = 0; i <= TS_ROWS; i++) ring_clear(u[i]);
-	ring_clear(nu);
-	ring_clear(tmp);
 	return ok;
 }
 
-size_t tshort_proof_bytes(void) {
+size_t tshort_proof_bytes(int nb) {
 	size_t bits = (size_t) TS_LK * RING_N * (TS_LOG_BK + 1)
-			+ (size_t) TS_LC * RING_N * (TS_LOG_BC + 1)
+			+ (size_t) nb * RING_N * (TS_LOG_BC + 1)
 			+ (size_t) TS_M0 * RING_N * 2
 			+ (size_t) TS_OMEGA * (9 + 1);
 	return (bits + 7) / 8;

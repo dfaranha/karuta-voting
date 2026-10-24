@@ -846,13 +846,16 @@ static SShare uniform_pow2(MPC& mpc, int lg) {
 	return v - cst((uint64_t) 1 << lg);
 }
 
-/* Prove that x_p decrypts ct, from the shares of w = (s, eps, E). Fills the
- * public proof; returns the number of attempts. */
+/* Prove that xps[i] decrypts cts[i] for a batch of nb <= W_D ciphertexts,
+ * from the shares of w = (s, eps, E^(0), ..., E^(nb-1)). Fills the public
+ * proof; returns the number of attempts (a rejection restarts the whole
+ * batch). */
 static int tshort_prove(MPC& mpc,
-		const std::vector<SShare>& w, const bgv_pk_t *pk, const bgv_ct_t *ct,
-		const nmod_poly_t xp, tshort_proof_t *pf, Masks& masks, size_t& mpos,
-		double& t_masks) {
-	const size_t NW = (size_t) TS_LW * RING_N;
+		const std::vector<SShare>& w, const bgv_pk_t *pk, const bgv_ct_t *cts,
+		const nmod_poly_struct *xps, int nb, tshort_proof_t *pf, Masks& masks,
+		size_t& mpos, double& t_masks) {
+	const int LW = TS_LK + nb;	/* witness polynomials in this batch */
+	const size_t NW = (size_t) LW * RING_N;
 	nmod_poly_t yp[TS_LW], rp[TS_M0], W[TS_ROWS], t[1 + TS_ROWS], wp, tmp;
 	for (int i = 0; i < TS_LW; i++) ring_init(yp[i]);
 	for (int i = 0; i < TS_M0; i++) ring_init(rp[i]);
@@ -888,9 +891,9 @@ static int tshort_prove(MPC& mpc,
 		ts_bits += ms_since(tb);
 		tb = Clock::now();
 		/* [W] = M [y], t = open Com([W]; [r]) */
-		for (int i = 0; i < TS_LW; i++) shares_to_poly(yp[i], y, i * RING_N);
+		for (int i = 0; i < LW; i++) shares_to_poly(yp[i], y, i * RING_N);
 		for (int i = 0; i < TS_M0; i++) shares_to_poly(rp[i], r, i * RING_N);
-		tshort_apply_M(W, pk, ct, yp);
+		tshort_apply_M(W, pk, cts, nb, yp);
 		tshort_commit(t, W, rp);
 		std::vector<SShare> tsh((size_t) (1 + TS_ROWS) * RING_N);
 		for (int i = 0; i <= TS_ROWS; i++) poly_to_shares(tsh, i * RING_N, t[i]);
@@ -902,9 +905,9 @@ static int tshort_prove(MPC& mpc,
 				nmod_poly_set_coeff_ui(t[i], c, to[i * RING_N + c]);
 		}
 		/* c = H(...), [z] = [y] + c [w] */
-		tshort_challenge(pf->c, pk, ct, xp, t);
+		tshort_challenge(pf->c, pk, cts, xps, nb, t);
 		std::vector<SShare> z(NW);
-		for (int i = 0; i < TS_LW; i++) {
+		for (int i = 0; i < LW; i++) {
 			shares_to_poly(wp, w, i * RING_N);
 			ring_mul(tmp, pf->c, wp);
 			nmod_poly_add(tmp, tmp, yp[i]);
@@ -938,7 +941,8 @@ static int tshort_prove(MPC& mpc,
 		std::vector<uint64_t> zro;
 		mpc.open(zr, 0, zr.size(), zro);
 		std::vector<uint64_t> zo(zro.begin(), zro.begin() + NW), ro(zro.begin() + NW, zro.end());
-		for (int i = 0; i < TS_LW; i++) {
+		pf->nb = nb;
+		for (int i = 0; i < LW; i++) {
 			nmod_poly_zero(pf->z[i]);
 			for (slong c = 0; c < RING_N; c++)
 				nmod_poly_set_coeff_ui(pf->z[i], c, zo[i * RING_N + c]);
@@ -1286,17 +1290,33 @@ int main(int argc, char *argv[]) {
 	 * that decryption is purely online; on-demand generation that is still
 	 * needed is a spill, timed and reported apart */
 	const int ahead = getenv("KARUTA_PREP_AHEAD") ? atoi(getenv("KARUTA_PREP_AHEAD")) : 0;
-	const size_t NW = (size_t) TS_LW * RING_N;
+	const size_t NW = (size_t) TS_LW * RING_N;	/* per attempt, full batch */
 	const size_t bits_per_attempt = (size_t) TS_LK * RING_N * (TS_LOG_BK + 1)
-			+ (size_t) TS_LC * RING_N * (TS_LOG_BC + 1) + (size_t) TS_M0 * RING_N * 2;
+			+ (size_t) TS_WD * RING_N * (TS_LOG_BC + 1) + (size_t) TS_M0 * RING_N * 2;
+	const double mrej = tshort_mrej(TS_WD);	/* expected attempts per full batch */
 	double t_ahead = 0;
-	int spills = 0;
+	int spills = 0, nbatches = 0;
 	size_t tshort_tri = 0, tshort_bits = 0;
 	Masks masks;
+	/* the current batch of up to W_D ciphertexts: ciphertexts, plaintexts and
+	 * the witness w = (s, eps, E^(0), ...) */
+	bgv_ct_t bct[TS_WD];
+	nmod_poly_struct bxp[TS_WD];
+	for (int b = 0; b < TS_WD; b++) {
+		bgv_ct_init(&bct[b]);
+		ring_init(&bxp[b]);
+	}
+	std::vector<SShare> w((size_t) TS_LW * RING_N);
+	for (size_t i = 0; i < 2 * KN; i++) w[i] = sk[i];
+	int nb = 0;
+	double p0 = 0, m0 = 0, pm0 = 0;	/* preprocessing counters at a batch's start */
 	for (int k = 0; k < NCT; k++) {
 		if (ahead > 0 && k % ahead == 0) {
 			const int kw = std::min(ahead, NCT - k);
-			const int att = (int) ceil(3.05 * kw + 2.5 * sqrt((double) kw));
+			/* attempts for the batches among the next kw ciphertexts: the mean
+			 * plus 2.5 standard deviations (geometric, mean mrej) */
+			const double nbat = ceil((double) kw / TS_WD);
+			const int att = (int) ceil(mrej * nbat + 2.5 * sqrt(nbat * mrej * (mrej - 1)));
 			/* Beaver triples per attempt outside the masks, as observed so far
 			 * with 10% to spare: none while every fast region succeeds */
 			const size_t tri_per_attempt = ts_attempts > 0
@@ -1320,7 +1340,11 @@ int main(int argc, char *argv[]) {
 			}
 		}
 		auto t2 = Clock::now();
-		const double p0 = mpc.prep_ms(), m0 = t_masks, pm0 = prep_in_masks;
+		if (nb == 0) {
+			p0 = mpc.prep_ms();
+			m0 = t_masks;
+			pm0 = prep_in_masks;
+		}
 		/* [x_q] = c2 - <[s], c1>, locally */
 		nmod_poly_t sj;
 		ring_init(sj);
@@ -1339,39 +1363,53 @@ int main(int argc, char *argv[]) {
 		ring_init(&tally[k]);
 		nmod_poly_set(&tally[k], xp);
 
-		/* Pi_TShort: w = (s, eps, E), [E] = ([x_q] - x_p) / p */
-		auto t3 = Clock::now();
-		const size_t tu0 = mpc.used_triples(), bu0 = mpc.used_bits();
-		std::vector<SShare> w((size_t) TS_LW * RING_N);
-		for (size_t i = 0; i < 2 * KN; i++) w[i] = sk[i];
+		/* the ciphertext joins the batch, with [E] = ([x_q] - x_p) / p */
+		for (int j = 0; j < BGV_K; j++) nmod_poly_set(bct[nb].c1[j], ct.c1[j]);
+		nmod_poly_set(bct[nb].c2, ct.c2);
+		nmod_poly_set(&bxp[nb], xp);
 		{
 			nmod_poly_t Ep;
 			ring_init(Ep);
 			nmod_poly_sub(Ep, x, xp);
 			nmod_poly_scalar_mul_nmod(Ep, Ep, nmod_inv(BGV_P, ring_mod()));
-			poly_to_shares(w, 2 * KN, Ep);
+			poly_to_shares(w, (size_t) (TS_LK + nb) * RING_N, Ep);
 			ring_clear(Ep);
 		}
+		nb++;
+		t_dec += ms_since(t2);
+		if (nb < TS_WD && k + 1 < NCT) continue;
+
+		/* Pi_TShort for the batch */
+		auto t3 = Clock::now();
+		const size_t tu0 = mpc.used_triples(), bu0 = mpc.used_bits();
 		tshort_proof_t pf;
 		tshort_proof_init(&pf);
-		ts_attempts += tshort_prove(mpc, w, &pk, &ct, xp, &pf, masks, mpos,
+		ts_attempts += tshort_prove(mpc, w, &pk, bct, bxp, nb, &pf, masks, mpos,
 				t_masks);
-		t_tshort += ms_since(t3);
+		const double dt = ms_since(t3);
+		t_tshort += dt;
+		t_dec += dt;
 		tshort_tri += mpc.used_triples() - tu0;
 		tshort_bits += mpc.used_bits() - bu0;
-		t_dec += ms_since(t2);
 		const double dprep = (t_masks - m0) + (mpc.prep_ms() - p0) - (prep_in_masks - pm0);
 		t_prep += dprep;
 		spills += dprep > 0;
-		vok &= tshort_verify(&pf, &pk, &ct, xp);
+		vok &= tshort_verify(&pf, &pk, bct, bxp);
 		/* a wrong plaintext must not verify with the same proof */
-		nmod_poly_set_coeff_ui(xp, 0, ring_from_signed(
-				ring_centre(nmod_poly_get_coeff_ui(xp, 0)) == 1 ? 0 : 1));
-		vbad |= tshort_verify(&pf, &pk, &ct, xp);
+		nmod_poly_set_coeff_ui(&bxp[nb - 1], 0, ring_from_signed(
+				ring_centre(nmod_poly_get_coeff_ui(&bxp[nb - 1], 0)) == 1 ? 0 : 1));
+		vbad |= tshort_verify(&pf, &pk, bct, bxp);
 		tshort_proof_clear(&pf);
+		nbatches++;
+		nb = 0;
 		/* progress, for following long runs: tail build/mpcrun/out<i>.txt */
-		fprintf(stderr, "progress: ciphertext %d/%d done, %d Pi_TShort attempts so "
-				"far, %.0f s\n", k + 1, NCT, ts_attempts, ms_since(t1) / 1000);
+		fprintf(stderr, "progress: ciphertext %d/%d done, %d Pi_TShort attempts for "
+				"%d batches so far, %.0f s\n", k + 1, NCT, ts_attempts, nbatches,
+				ms_since(t1) / 1000);
+	}
+	for (int b = 0; b < TS_WD; b++) {
+		bgv_ct_clear(&bct[b]);
+		ring_clear(&bxp[b]);
 	}
 	mpc.check();
 	if (decrypt) {
@@ -1394,10 +1432,13 @@ int main(int argc, char *argv[]) {
 				"ciphertext, %s\n", NCT, attempts, t_online / NCT,
 				decrypt ? (ok ? "plaintexts written" : "WRITE FAILED")
 				: ok ? "all plaintexts correct" : "PLAINTEXT MISMATCH");
-		printf("Pi_TShort: %d attempts for %d ciphertexts, %.1f ms per ciphertext "
-				"(of which comparison masks %.1f ms), proof %zu bytes, %s%s\n",
-				ts_attempts, NCT, t_tshort / NCT, t_masks / NCT,
-				tshort_proof_bytes(), vok ? "all proofs verify" : "PROOF REJECTED",
+		printf("Pi_TShort: %d attempts for %d ciphertexts in %d batches of up to %d "
+				"(expected %.2f per full batch), %.1f ms per ciphertext (of which "
+				"comparison masks %.1f ms), proof %zu bytes per full batch (%zu per "
+				"ciphertext), %s%s\n",
+				ts_attempts, NCT, nbatches, TS_WD, mrej, t_tshort / NCT, t_masks / NCT,
+				tshort_proof_bytes(TS_WD), tshort_proof_bytes(TS_WD) / TS_WD,
+				vok ? "all proofs verify" : "PROOF REJECTED",
 				vbad ? ", BUT A WRONG PLAINTEXT VERIFIED" : ", wrong plaintexts rejected");
 		if (ahead > 0) {
 			/* material made = attempts used + what is left over, counted by
@@ -1407,12 +1448,12 @@ int main(int argc, char *argv[]) {
 					"per ciphertext (%.0f ms per Pi_TShort attempt); preprocessing "
 					"%.0f ms in all, %.0f ms per ciphertext as run, for %.1f attempts' "
 					"worth (%d used): %.0f ms per attempt, so %.0f ms per ciphertext "
-					"at 3.05 attempts, plus conversion pairs %.0f ms; %d of %d "
-					"ciphertexts still generated on demand (%.0f ms, excluded from "
-					"online)\n", ahead, (t_dec - t_prep) / NCT,
+					"at %.2f attempts per batch of %d, plus conversion pairs %.0f ms; "
+					"%d of %d batches still generated on demand (%.0f ms, excluded "
+					"from online)\n", ahead, (t_dec - t_prep) / NCT,
 					(t_dec - t_prep) / ts_attempts, t_ahead, t_ahead / NCT, made,
-					ts_attempts, t_ahead / made, 3.05 * t_ahead / made, t_pairs / NCT,
-					spills, NCT, t_prep);
+					ts_attempts, t_ahead / made, mrej / TS_WD * t_ahead / made,
+					mrej, TS_WD, t_pairs / NCT, spills, nbatches, t_prep);
 		} else if (mpc.prep_ms() >= 0) {
 			printf("decryption per ciphertext (Pi*_ModConv and Pi_TShort): %.0f ms, "
 					"of which preprocessing %.0f ms and online %.0f ms; plus "
