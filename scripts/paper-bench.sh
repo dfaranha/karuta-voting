@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The measurements behind the paper's numbers, in one go (about 30-45 minutes;
+# The measurements behind the paper's numbers, in one go (about 8-10 minutes;
 # leave the machine otherwise idle). Logs go to build/paper-bench/:
 #   local-64.log     tau = 64 on localhost, preprocessing 4 ballots ahead
 #   wan-16.log       tau = 16 under the netem delay on ports 14000-14015

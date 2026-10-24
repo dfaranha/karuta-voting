@@ -101,12 +101,15 @@ On an Intel i7-10510U laptop, every process single-threaded, the 4 trustees as 4
 | Board: verify Π_Ballot | 0.09 s |
 | Mix server: shuffle and prove | 0.245 s per ballot (14.5–17.3 s for τ = 64) |
 | Verify one mix server | 0.12 s per ballot |
+| Anyone: verify the whole board again from its files (agreed key, credentials, every ballot and shuffle proof, the last output) | 41 s for τ = 64 (measured on 2026-10-24 evening, see below) |
 | Trustees: key generation | 0.43 s, almost all of it the first batch of shared bits |
 | Trustees: conversion pairs | 0.069 ms per pair (abort backend: 0.40 ms), 71 ms per ballot; the r′ < q test accepts 0.973 |
 | Trustees: Π*ModConv | 1.3 ms per ballot, online |
 | Trustees: Π_TShort, per attempt on a batch of 4 | 0.50 s: 0.22 s online and 0.28 s of preprocessing (generated ahead); on demand at τ = 8, 0.56 s (comparison masks 0.25 s, CheckBound 0.20 s, bits for y and r 0.10 s) |
 | Trustees: Π_TShort, abort backend | 4.5 s per attempt on a batch of 4 (comparison masks 2.3 s, CheckBound 1.5 s, bits 0.7 s) |
 | CheckBound | 12 rounds and 525,000 products per call (8N coefficients) |
+
+**Repeated on the evening of 2026-10-24** with the final code (security fixes, coin barrier, message caps, constant-work decoding; two runs, the second on a quiet machine per its load log): the trustees' figures reproduce (localhost per attempt 0.245 s online and 0.28 s of preprocessing; 50 ms round trips 0.86 s and 0.45 s; conversion pairs 0.08 and 0.18 s per ballot), as do the baselines (abort backend 3.7 s, MP-SPDZ program 9.7 s per attempt). The LaZer proofs ran about 20% slower than above (ballot proof 0.26 s, shuffle and prove 0.30 s, verify 0.14 s per ballot), but so did the code of commit 5101c84 built and run alongside, so that is the machine's state, not the code; the figures above are kept. For the paper, all LaZer timings should come from one run in a known machine state.
 
 ## End to end
 
