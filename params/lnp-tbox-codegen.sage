@@ -249,7 +249,7 @@ while True:       # searching for right gamma
 # Find exact values for q, q1 and gamma:
 done = false
 # karuta-voting: a parameter file may pin the modulus with q_fixed, as the
-# mix-net does (q = 2^37 - 571 is fixed by the decryption proof, not by LNP).
+# mix-net does (q = 2^38 - 315 is fixed by the decryption proof, not by LNP).
 # gamma is then the largest even divisor of q - 1 in (4 gamma / 5, gamma].
 if 'q_fixed' in globals():
     q = Integer(q_fixed)

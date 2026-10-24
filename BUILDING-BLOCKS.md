@@ -2,6 +2,8 @@
 
 This maps the construction in the paper (Kimura and Aranha, "More Efficient Lattice-Based Re-Encryption Mix-Nets Without Noise Flooding") onto the code checked out in `~/projects/mixnets`. The code was surveyed read-only on 2026-10-20. The plan was revised on 2026-10-21 after checking it against LaZer's prover API, MP-SPDZ v0.4.4, and a compiled cost probe of the comparisons.
 
+> **This is the original plan, kept as written.** It targets the paper's draft of 2026-10-21: q = 2^37 − 571, Π_Shuffle with W = 2, one ciphertext per Π_TShort proof (ω = 21, m₀ = 7, 3 message rows), and conversion pairs from base-3 digits. The implementation now follows the draft of 2026-10-24: q = 2^38 − 315 (still 5 mod 8 and 1 mod 3), W_S = 4, batches of W_D = 4 ciphertexts per Π_TShort proof (ω = 20, B′_C = 2^33, m₀ = 10, 6 message rows), and conversion pairs from 24 base-3 digits again. The building blocks and the reasoning below carry over; the parameter values in them are the previous draft's. The current design is described in `README.md`, and how the plan played out in `docs/DEVELOPMENT-2026-10-21.md`.
+
 The paper's setting is:
 - ring R_q with N = 1024 and q = 2^37 − 571;
 - LNP proofs in a subring of degree d = 128;

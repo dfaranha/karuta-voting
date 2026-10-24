@@ -21,7 +21,7 @@ LaZer's tests only cover the toolbox with `nprime > 0`. On that path the two pro
 
 ## Performance
 
-Measured on Π_Shuffle with W = 2 at Table 1's parameters, τ = 4, prove and verify per batch of two ballots.
+Measured on Π_Shuffle with W = 2 at the previous draft's Table 1 parameters (q = 2^37 − 571), τ = 4, prove and verify per batch of two ballots. On LaZer's own `tests/lnp-tbox-test`, whose matrices are dense, the speed-ups bring the test from 11.3 s to 3.8 s (lazer-crypto/lazer#30).
 
 | | Where | What | Effect |
 |---|---|---|---|
