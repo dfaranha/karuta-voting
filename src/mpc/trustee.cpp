@@ -28,8 +28,8 @@
  * <dir>/mixed.bin with proofs, write <dir>/tally-P<party>.bin). Environment: KARUTA_MPC=abort, KARUTA_BATCH (preprocessing batch
  * size), KARUTA_SETUP_TIMEOUT (robust backend: seconds to wait for all peers
  * at connection setup, default 60), KARUTA_PREP_AHEAD=k (robust backend: generate the preprocessing for
- * k ciphertexts at a time before decrypting them, so that decryption is
- * purely online), KARUTA_TIMEOUT (robust backend: seconds per round before a peer counts
+ * k ciphertexts at a time, rounded up to whole batches of W_D, before
+ * decrypting them, so that decryption is purely online), KARUTA_TIMEOUT (robust backend: seconds per round before a peer counts
  * as silent, default 60), KARUTA_CHEAT=<party>:<mode> (robust backend, for
  * tests: that party deviates; modes open, deal1, deal2, vss, mul, bcast, and
  * silent@<round> or crash@<round>, which stop it at that round, and absent,
@@ -360,50 +360,92 @@ static void cmp_ripple(MPC& mpc, const std::vector<uint64_t>& a,
  * Digit j gives the linear pair (E_j, L_j) = ([d_j = q_j], [d_j < q_j]);
  * adjacent segments, high h and low l, combine as
  * (E, L) = (E_h E_l, L_h + E_h L_l), in a balanced tree over the digits
- * (ceil(log2 np) rounds, all comparisons together). */
+ * (ceil(log2 np) rounds, all comparisons together). As in cmp_tree, E_h L_l
+ * is skipped where L_l is publicly 0 (a zero digit of q: nothing is below
+ * it), and E_h E_l is computed only where a parent uses that E. */
 static void lt_q_base3(MPC& mpc, const std::vector<Digit>& dg, size_t n,
 		const std::vector<int>& qd, std::vector<SShare>& lt) {
 	const int np = qd.size();
-	/* segments, most significant digit first */
+	/* the tree shape: segment ids per level, most significant digit first;
+	 * a pair (h, l) combines, an odd last segment is carried up */
+	std::vector<std::vector<int>> lev(1);
+	for (int j = 0; j < np; j++) lev[0].push_back(j);
+	while (lev.back().size() > 1) {
+		std::vector<int> up;
+		for (size_t i = 0; i < lev.back().size(); i += 2) up.push_back((int) up.size());
+		lev.push_back(up);
+	}
+	const int Lv = lev.size();
+	/* need[l][i]: the E of segment i at level l is used by its parent */
+	std::vector<std::vector<char>> need(Lv);
+	need[Lv - 1].assign(1, 0);	/* the root's E is never needed */
+	/* lzero[l][i]: the L of segment i at level l is publicly 0 */
+	std::vector<std::vector<char>> lzero(Lv);
+	for (int j = np - 1; j >= 0; j--) lzero[0].push_back(qd[j] == 0);
+	for (int l = 1; l < Lv; l++) {
+		const auto& c = lzero[l - 1];
+		for (size_t i = 0; i < c.size(); i += 2) {
+			lzero[l].push_back(i + 1 < c.size() ? (char) (c[i] && c[i + 1]) : c[i]);
+		}
+	}
+	for (int l = Lv - 1; l > 0; l--) {
+		need[l - 1].assign(lzero[l - 1].size(), 0);
+		for (size_t i = 0; i < need[l].size(); i++) {
+			const size_t h = 2 * i, lo = 2 * i + 1;
+			if (lo < need[l - 1].size()) {
+				/* E_h for E_h L_l, unless L_l is 0, and for E_h E_l */
+				need[l - 1][h] = !lzero[l - 1][lo] || need[l][i];
+				need[l - 1][lo] = need[l][i];
+			} else {
+				need[l - 1][h] = need[l][i];	/* carried up */
+			}
+		}
+	}
+	/* the leaves */
 	std::vector<std::vector<SShare>> E, L;
 	for (int j = np - 1; j >= 0; j--) {
-		std::vector<SShare> e(n), l(n);
+		std::vector<SShare> e(n), lv(n);
 		for (size_t k = 0; k < n; k++) {
 			const Digit& d = dg[(size_t) j * n + k];
 			switch (qd[j]) {
-			case 0: e[k] = d.i0; l[k] = cst(0); break;
-			case 1: e[k] = d.i1; l[k] = d.i0; break;
-			default: e[k] = d.i2; l[k] = d.i0 + d.i1; break;
+			case 0: e[k] = d.i0; lv[k] = cst(0); break;
+			case 1: e[k] = d.i1; lv[k] = d.i0; break;
+			default: e[k] = d.i2; lv[k] = d.i0 + d.i1; break;
 			}
 		}
 		E.push_back(e);
-		L.push_back(l);
+		L.push_back(lv);
 	}
-	while (E.size() > 1) {
+	for (int l = 1; l < Lv; l++) {
 		const size_t pairs = E.size() / 2;
-		const bool last = E.size() == 2;	/* the root needs no E */
 		std::vector<SShare> x, y, z;
+		/* products in one round: E_h L_l where L_l may be non-zero, then
+		 * E_h E_l where the parent needs E */
 		for (size_t i = 0; i < pairs; i++) {
-			x.insert(x.end(), E[2 * i].begin(), E[2 * i].end());
-			y.insert(y.end(), L[2 * i + 1].begin(), L[2 * i + 1].end());
-			if (!last) {
+			if (!lzero[l - 1][2 * i + 1]) {
+				x.insert(x.end(), E[2 * i].begin(), E[2 * i].end());
+				y.insert(y.end(), L[2 * i + 1].begin(), L[2 * i + 1].end());
+			}
+			if (need[l][i]) {
 				x.insert(x.end(), E[2 * i].begin(), E[2 * i].end());
 				y.insert(y.end(), E[2 * i + 1].begin(), E[2 * i + 1].end());
 			}
 		}
-		mpc.mul(x, y, z);
+		if (!x.empty()) mpc.mul(x, y, z);
 		std::vector<std::vector<SShare>> E2, L2;
 		size_t off = 0;
 		for (size_t i = 0; i < pairs; i++) {
-			std::vector<SShare> l(n), e;
-			for (size_t k = 0; k < n; k++) l[k] = L[2 * i][k] + z[off + k];
-			off += n;
-			if (!last) {
+			std::vector<SShare> lv(L[2 * i]), e;
+			if (!lzero[l - 1][2 * i + 1]) {
+				for (size_t k = 0; k < n; k++) lv[k] = lv[k] + z[off + k];
+				off += n;
+			}
+			if (need[l][i]) {
 				e.assign(z.begin() + off, z.begin() + off + n);
 				off += n;
 			}
 			E2.push_back(e);
-			L2.push_back(l);
+			L2.push_back(lv);
 		}
 		if (E.size() & 1) {
 			E2.push_back(E.back());
@@ -1289,7 +1331,10 @@ int main(int argc, char *argv[]) {
 	 * bits for the mean number of attempts plus one standard deviation), so
 	 * that decryption is purely online; on-demand generation that is still
 	 * needed is a spill, timed and reported apart */
-	const int ahead = getenv("KARUTA_PREP_AHEAD") ? atoi(getenv("KARUTA_PREP_AHEAD")) : 0;
+	/* rounded up to whole batches, so that every window starts a batch and
+	 * covers whole batches */
+	const int ahead_env = getenv("KARUTA_PREP_AHEAD") ? atoi(getenv("KARUTA_PREP_AHEAD")) : 0;
+	const int ahead = ahead_env > 0 ? (ahead_env + TS_WD - 1) / TS_WD * TS_WD : 0;
 	const size_t NW = (size_t) TS_LW * RING_N;	/* per attempt, full batch */
 	const size_t bits_per_attempt = (size_t) TS_LK * RING_N * (TS_LOG_BK + 1)
 			+ (size_t) TS_WD * RING_N * (TS_LOG_BC + 1) + (size_t) TS_M0 * RING_N * 2;
@@ -1394,11 +1439,13 @@ int main(int argc, char *argv[]) {
 		const double dprep = (t_masks - m0) + (mpc.prep_ms() - p0) - (prep_in_masks - pm0);
 		t_prep += dprep;
 		spills += dprep > 0;
-		vok &= tshort_verify(&pf, &pk, bct, bxp);
+		vok &= tshort_verify(&pf, &pk, bct, bxp, nb);
 		/* a wrong plaintext must not verify with the same proof */
 		nmod_poly_set_coeff_ui(&bxp[nb - 1], 0, ring_from_signed(
 				ring_centre(nmod_poly_get_coeff_ui(&bxp[nb - 1], 0)) == 1 ? 0 : 1));
-		vbad |= tshort_verify(&pf, &pk, bct, bxp);
+		vbad |= tshort_verify(&pf, &pk, bct, bxp, nb);
+		/* nor may it be checked against a batch of another size */
+		vbad |= tshort_verify(&pf, &pk, bct, bxp, nb > 1 ? nb - 1 : 2);
 		tshort_proof_clear(&pf);
 		nbatches++;
 		nb = 0;

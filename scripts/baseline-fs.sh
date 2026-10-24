@@ -38,10 +38,11 @@ run() {
     grep -E "^Time =|^Data sent" "$2" | tr '\n' ' ' >> runs.txt
     echo >> runs.txt
 }
-nct=$("$io" fs-prep "$dir" "$work")
+read nct wd < <("$io" fs-prep "$dir" "$work")
+[ -n "$wd" ] || exit 1
 run karuta_fs_decrypt decrypt.txt
 attempts=0
-for ((k = 0; k < nct / 4; k++)); do
+for ((k = 0; k < nct / wd; k++)); do
     while :; do
         attempts=$((attempts + 1))
         "$io" fs-commit "$dir" "$work" $k

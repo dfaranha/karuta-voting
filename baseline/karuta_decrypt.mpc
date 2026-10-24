@@ -31,6 +31,8 @@ nct = regint(public_input())
 bdec = regint(public_input())
 bk = regint(public_input())
 bc = regint(public_input())
+runtime_error_if(nct > MAXCT, 'more ciphertexts than compiled for (%s > %s)', nct, MAXCT)
+runtime_error_if(nct % WD != 0, 'the number of ciphertexts (%s) is not a multiple of W_D', nct)
 pkA = [[read_poly() for j in range(K)] for i in range(K)]
 pkb = [read_poly() for i in range(K)]
 ka = [read_poly() for k in range(M0 - 1)]

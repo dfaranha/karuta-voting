@@ -167,7 +167,7 @@ class RobustMPC : public MPC {
 
 	/* Every message is one array of field elements, sent at Q_BITS = 38 bits
 	 * each (the internal representation is below q < 2^38) instead of a
-	 * 64-bit limb: 42% less traffic. */
+	 * 64-bit limb: 41% less traffic. */
 	static size_t packed_bytes(size_t k) {
 		return (k * Q_BITS + 7) / 8;
 	}
@@ -287,15 +287,11 @@ class RobustMPC : public MPC {
 	}
 
 	/* x^((q - 5) / 8) by an addition chain: 34 squarings and 8 products for
-	 * q = 2^38 - 315, instead of about 70 for square-and-multiply. There the
+	 * q = 2^38 - 315, instead of about 70 for square-and-multiply. The
 	 * exponent is 2^35 - 40 = 8 (8 (2^29 - 1) + 3), and x^(2^29 - 1) comes
-	 * from the chain 1, 2, 3, 6, 12, 24, 27, 29. For q = 2^37 - 571 (the
-	 * previous draft) it is 2^34 - 72 = 8 (16 (2^27 - 1) + 7). Other q: the
-	 * generic power. */
+	 * from the chain 1, 2, 3, 6, 12, 24, 27, 29. Other q: the generic power. */
 	static Field pow_q5_8(const Field& x) {
-		const bool q38 = RING_Q == (((uint64_t) 1 << 38) - 315);
-		const bool q37 = RING_Q == (((uint64_t) 1 << 37) - 571);
-		if (!q38 && !q37) return fpow(x, (RING_Q - 5) / 8);
+		if (RING_Q != (((uint64_t) 1 << 38) - 315)) return fpow(x, (RING_Q - 5) / 8);
 		auto sq = [](Field y, int k) {
 			for (int i = 0; i < k; i++) y = fmul(y, y);
 			return y;
@@ -307,7 +303,6 @@ class RobustMPC : public MPC {
 		const Field t12 = fmul(sq(t6, 6), t6);
 		const Field t24 = fmul(sq(t12, 12), t12);
 		const Field t27 = fmul(sq(t24, 3), t3);
-		if (q37) return sq(fmul(sq(t27, 4), t3), 3);	/* ((x^(2^27-1))^16 x^7)^8 */
 		const Field t29 = fmul(sq(t27, 2), t2);		/* x^(2^29 - 1) */
 		return sq(fmul(sq(t29, 3), t2), 3);		/* ((x^(2^29-1))^8 x^3)^8 */
 	}

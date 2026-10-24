@@ -199,10 +199,10 @@ static int in_range(const nmod_poly_t a, uint64_t B) {
  * nu = (b, c2^(i) - x_p^(i)). Returns 0 if a range fails (u is then not
  * computed). */
 static int recompute_t(nmod_poly_t u[1 + TS_ROWS], const tshort_proof_t *pf,
-		const bgv_pk_t *pk, const bgv_ct_t *cts, const nmod_poly_struct *xps) {
+		const bgv_pk_t *pk, const bgv_ct_t *cts, const nmod_poly_struct *xps,
+		int nb) {
 	nmod_poly_t Y[TS_ROWS], nu, tmp;
-	const int nb = pf->nb;
-	int ok = nb >= 1 && nb <= TS_WD;
+	int ok = nb >= 1 && nb <= TS_WD && pf->nb == nb;
 
 	for (int i = 0; i < TS_LK && ok; i++) {
 		ok = in_range(pf->z[i], tshort_bk());
@@ -242,7 +242,7 @@ static int recompute_t(nmod_poly_t u[1 + TS_ROWS], const tshort_proof_t *pf,
 }
 
 int tshort_verify(const tshort_proof_t *pf, const bgv_pk_t *pk,
-		const bgv_ct_t *cts, const nmod_poly_struct *xps) {
+		const bgv_ct_t *cts, const nmod_poly_struct *xps, int nb) {
 	nmod_poly_t t[1 + TS_ROWS], cc;
 	int ok;
 
@@ -250,9 +250,9 @@ int tshort_verify(const tshort_proof_t *pf, const bgv_pk_t *pk,
 		ring_init(t[i]);
 	}
 	ring_init(cc);
-	ok = recompute_t(t, pf, pk, cts, xps);
+	ok = recompute_t(t, pf, pk, cts, xps, nb);
 	if (ok) {
-		tshort_challenge(cc, pk, cts, xps, pf->nb, t);
+		tshort_challenge(cc, pk, cts, xps, nb, t);
 		ok = nmod_poly_equal(cc, pf->c);
 	}
 	for (int i = 0; i <= TS_ROWS; i++) {
@@ -269,13 +269,13 @@ void tshort_key(nmod_poly_t a[TS_M0 - 1], nmod_poly_t A2p[TS_ROWS][TS_M0 - 1 - T
 }
 
 int tshort_check_with_t(const tshort_proof_t *pf, const bgv_pk_t *pk,
-		const bgv_ct_t *cts, const nmod_poly_struct *xps,
+		const bgv_ct_t *cts, const nmod_poly_struct *xps, int nb,
 		nmod_poly_t t[1 + TS_ROWS]) {
 	nmod_poly_t u[1 + TS_ROWS];
 	int ok;
 
 	for (int i = 0; i <= TS_ROWS; i++) ring_init(u[i]);
-	ok = recompute_t(u, pf, pk, cts, xps);
+	ok = recompute_t(u, pf, pk, cts, xps, nb);
 	for (int i = 0; i <= TS_ROWS && ok; i++) ok = nmod_poly_equal(u[i], t[i]);
 	for (int i = 0; i <= TS_ROWS; i++) ring_clear(u[i]);
 	return ok;

@@ -3,7 +3,7 @@
 # trustees' decryption, written independently of src/mpc/.
 
 from Compiler.types import sint, cint, regint, Array, MemValue
-from Compiler.library import for_range, do_while, if_, if_e, else_, print_ln, public_input
+from Compiler.library import for_range, do_while, if_, if_e, else_, print_ln, public_input, runtime_error_if
 
 N = 1024
 K = 2
@@ -21,7 +21,7 @@ ROWS = K + WD               # message rows n_Y of the commitment to Y
 INV3 = pow(3, Q - 2, Q)
 NW = (2 * K + WD) * N         # coefficients of z = (s, eps, E^(0..WD-1))
 NK = 2 * K * N                # the key block
-PB = 16                       # proof line index stride per batch: T, Z, R b * PB + i
+PB = 16                       # proof line index stride per batch: T, Z, R b * PB + i (PB in baseline_io.c too)
 
 def read_poly():
     a = cint.Array(N)
@@ -168,7 +168,7 @@ def gen_masks(size, mbits, mval):
 
 def check_bound(z, S, lo, hi):
     """ AND_k [z_k + S_k in [lo_k, hi_k)], opened, with S, lo, hi public
-    cint vectors; all 37 bits of the masks """
+    cint vectors; all 38 bits of the masks """
     size = z.length
     mbits = [sint.Array(size) for j in range(QB)]
     mval = sint.Array(size)

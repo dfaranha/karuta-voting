@@ -85,19 +85,21 @@ typedef struct {
 void tshort_proof_init(tshort_proof_t *pf);
 void tshort_proof_clear(tshort_proof_t *pf);
 
-/* Verify that xps[i] is the decryption of cts[i] under pk for the
- * pf->nb ciphertexts of the batch: recompute Y = M z - c nu and
- * t = Com(Y; r), check c = H(pk, cts, xps, t), z in range and r ternary.
+/* Verify that xps[i] is the decryption of cts[i] under pk for the nb
+ * ciphertexts of the batch: the proof must be for exactly nb (pf->nb ==
+ * nb); recompute Y = M z - c nu and t = Com(Y; r), check c = H(pk, cts,
+ * xps, t), z in range and r ternary. The batch size is the verifier's, so a
+ * proof cannot cover only some of the ciphertexts it is checked against.
  * Returns 1 iff it verifies. */
 int tshort_verify(const tshort_proof_t *pf, const bgv_pk_t *pk,
-		const bgv_ct_t *cts, const nmod_poly_struct *xps);
+		const bgv_ct_t *cts, const nmod_poly_struct *xps, int nb);
 
 /* For the MP-SPDZ baseline (baseline/): the commitment key, and the check
  * of a proof against a given first message t instead of the Fiat-Shamir
  * hash: z and r in range and t = Com(M z - c nu; r). Returns 1 iff it holds. */
 void tshort_key(nmod_poly_t a[TS_M0 - 1], nmod_poly_t A2p[TS_ROWS][TS_M0 - 1 - TS_ROWS]);
 int tshort_check_with_t(const tshort_proof_t *pf, const bgv_pk_t *pk,
-		const bgv_ct_t *cts, const nmod_poly_struct *xps,
+		const bgv_ct_t *cts, const nmod_poly_struct *xps, int nb,
 		nmod_poly_t t[1 + TS_ROWS]);
 
 /* Size in bytes of a proof (c, z, r) for a batch of nb, at
