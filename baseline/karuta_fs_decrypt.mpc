@@ -1,0 +1,32 @@
+# The Fiat-Shamir baseline, phase 1 of 3 (scripts/baseline-fs.sh): for every
+# ciphertext, [x_q] = c2 - <[s], c1> and Pi*_ModConv, x_p printed; the key
+# (s, eps) and the quotients E_k = (x_q - x_p) / p are kept in MP-SPDZ's
+# persistence for the proofs, at
+#
+#   [0, 4N): (s_0, s_1, eps_0, eps_1);  4N + k N: E_k;
+#   4N + nct N: the current attempt's (y, r) (karuta_fs_commit).
+#
+# Public input (baseline-io fs-prep): nct bdec, then the ciphertexts.
+
+exec(open('Programs/Source/karuta_common.py').read())
+
+nct = regint(public_input())
+bdec = regint(public_input())
+sk = [sint.Array(N) for j in range(2 * K)]
+for j in range(2 * K):
+    sk[j].assign(sint.get_input_from(0, size=N))
+sint.write_to_file([a.get_vector() for a in sk], 0)
+
+@for_range(nct)
+def _(k):
+    c1 = [read_poly() for j in range(K)]
+    c2 = read_poly()
+    xq = sint.Array(N)
+    v = sint(0, size=N) + c2.get_vector()
+    for j in range(K):
+        v = v - rmul(c1[j], sk[j]).get_vector()
+    xq.assign(v)
+    xp = cint.Array(N)
+    modconv(xq, xp, bdec)
+    print_ln('XP %s %s', k, xp.get_vector())
+    sint.write_to_file([(xq.get_vector() - xp.get_vector()) * INV3], 4 * N + k * N)

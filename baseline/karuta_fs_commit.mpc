@@ -1,0 +1,45 @@
+# The Fiat-Shamir baseline, phase 2 of 3: one attempt's first message for
+# ciphertext k. Uniform masks y, ternary r, W = M y, t = Com(W; r) opened
+# and printed; (y, r) kept in the persistence for karuta_fs_respond.
+#
+# Public input (baseline-io fs-commit): k nct, then pk.A, the commitment key
+# and c1 of ciphertext k.
+
+exec(open('Programs/Source/karuta_common.py').read())
+
+k = regint(public_input())
+nct = regint(public_input())
+pkA = [[read_poly() for j in range(K)] for i in range(K)]
+ka = [read_poly() for kk in range(M0 - 1)]
+kA = [[read_poly() for kk in range(M0 - 1 - ROWS)] for i in range(ROWS)]
+c1 = [read_poly() for j in range(K)]
+
+y = [sint.Array(N) for i in range(5)]
+for i in range(4):
+    y[i].assign(uniform_pow2(LGK, N))
+y[4].assign(uniform_pow2(LGC, N))
+r = [sint.Array(N) for i in range(M0)]
+for i in range(M0):
+    r[i].assign(sint.get_random_bit(size=N) - sint.get_random_bit(size=N))
+sint.write_to_file([a.get_vector() for a in y + r], 4 * N + nct * N)
+
+# W = M y; t = Com(W; r)
+W = []
+for i in range(K):
+    v = y[K + i].get_vector() * P
+    for j in range(K):
+        v = v + rmul(pkA[i][j], y[j]).get_vector()
+    W.append(v)
+v = y[2 * K].get_vector() * P
+for j in range(K):
+    v = v + rmul(c1[j], y[j]).get_vector()
+W.append(v)
+v = r[0].get_vector()
+for kk in range(M0 - 1):
+    v = v + rmul(ka[kk], r[1 + kk]).get_vector()
+print_ln('T %s %s', k * 8, v.reveal())
+for i in range(ROWS):
+    v = r[1 + i].get_vector() + W[i]
+    for kk in range(M0 - 1 - ROWS):
+        v = v + rmul(kA[i][kk], r[1 + ROWS + kk]).get_vector()
+    print_ln('T %s %s', k * 8 + 1 + i, v.reveal())

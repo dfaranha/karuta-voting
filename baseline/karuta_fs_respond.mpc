@@ -1,0 +1,35 @@
+# The Fiat-Shamir baseline, phase 3 of 3: the response to the hash
+# challenge c = H(pk, ct, x_p, t) (computed by baseline-io fs-challenge):
+# z = y + c w and CheckBound; z and r are opened only on acceptance, and
+# otherwise the driver starts a new attempt (karuta_fs_commit).
+#
+# Public input: k nct bk bc, then c.
+
+exec(open('Programs/Source/karuta_common.py').read())
+
+k = regint(public_input())
+nct = regint(public_input())
+bk = regint(public_input())
+bc = regint(public_input())
+ch = read_poly()
+
+_, key = sint.read_from_file(0, 2 * K, size=N)
+_, ek = sint.read_from_file(4 * N + k * N, 1, size=N)
+_, yr = sint.read_from_file(4 * N + nct * N, 5 + M0, size=N)
+w = [sint.Array(N) for i in range(5)]
+for i in range(2 * K):
+    w[i].assign(key[i])
+w[4].assign(ek[0])
+
+z = sint.Array(NW)
+for i in range(5):
+    z.assign(yr[i] + rmul(ch, w[i]).get_vector(), i * N)
+S, LO, HI = tshort_bounds(bk, bc)
+acc_ok = check_bound(z, S.get_vector(), LO.get_vector(), HI.get_vector())
+print_ln('ACCEPT %s', acc_ok)
+@if_(acc_ok)
+def _():
+    for i in range(5):
+        print_ln('Z %s %s', k * 8 + i, z.get_vector(i * N, N).reveal())
+    for i in range(M0):
+        print_ln('R %s %s', k * 8 + i, yr[5 + i].reveal())
