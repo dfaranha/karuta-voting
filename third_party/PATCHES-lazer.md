@@ -1,6 +1,6 @@
 # Changes to LaZer
 
-The submodule `third_party/lazer` is branch `tbox-fixes` of dfaranha/lazer: two commits on `drop-dead-allocs` (26b5692), P3 in `src/lazer-in2.h` and the rest in `src/lnp-tbox.c`. Every change in the C sources is marked with an `F<n>` or `P<n>` comment. `lazer.h` is generated from the source headers (LaZer's `make lazer.h`, which this repository's Makefile runs). The parameter-script fix F1 lives in `../params/lnp-tbox-codegen.sage`.
+The submodule `third_party/lazer` is branch `tbox-fixes` of dfaranha/lazer: commits on `drop-dead-allocs` (26b5692) with P3 in `src/lazer-in2.h`, the F and P changes in `src/lnp-tbox.c`, the HEXL configuration for CMake 4 (from the fork's `hexl-build` branch) and F6 in `src/int.c`. Every change in the C sources is marked with an `F<n>` or `P<n>` comment. `lazer.h` is generated from the source headers (LaZer's `make lazer.h`, which this repository's Makefile runs). The parameter-script fix F1 lives in `../params/lnp-tbox-codegen.sage`.
 
 ## Fixes
 
@@ -15,6 +15,7 @@ LaZer's tests only cover the toolbox with `nprime > 0`. On that path the two pro
 | F3 | `__schwartz_zippel_accumulate_z3` | The loop that adds the y₃ mask terms to the projection equations runs to `loff4` instead of `loff3`, so without z₄ the y₃ terms are dropped. |
 | F4 | `_lnp_tbox_compute_z34` | The statement always includes β₃² = 1 and β₄² = 1 (slots λ/2 and λ/2 + 1, in prover and verifier), but β₄ (coefficient d/2 of β) was only set when `nprime > 0`. It is now 1 when absent, and likewise β₃ when `nex = 0`. |
 | F5 | `_lnp_tbox_compute_z34` | `tmp_polyvec` (max(nex, nprime) polynomials) is allocated but never freed, so every proof leaks it: about 1.5 MB per shuffle batch and 0.23 MB per ballot proof here. That was most of the shuffle prover's memory growth with τ. Upstream has the same leak, and so does the copy in `src/lin-proofs.c` (allocated at line 1286, not freed at 1729–1735), which is left as is since nothing here uses it. |
+| F6 | `int_mod` (`src/int.c`) | `mpn_sec_div_r` needs the divisor's top limb to be non-zero, but moduli are stored with q's limb count: with a multi-limb q and a single-limb m (the `dcompress` m), the remainder was undefined and depended on the stack. LaZer's own `lnp-quad` tests failed on their two-limb parameter set at `-O0`, or after unrelated changes to inlined code (this is what made P3 look broken). Leading zero limbs are now dropped, as `int_div` already does. Not marked in the code; our parameters have a single-limb q, so they never reached this. |
 
 `src/lin-proofs.c` contains the same code (F2 at line 1292, F3 at 3628) but is left as is. The lin frontend always has `nprime > 0` and `nex > 0` (`lin-codegen.sage:56,93`), so it never reaches these bugs. For the same reason evmlr-shuffle's voter proof is unaffected.
 
