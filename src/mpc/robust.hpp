@@ -56,7 +56,7 @@
 class RobustMPC : public MPC {
 	CryptoPlayer& P;
 	const int n, me, t;
-	const int reps;		/* check repetitions: 1/q each, ceil(40 / 37) = 2 */
+	const int reps;		/* check repetitions: 1/q each, ceil(40 / Q_BITS) = 2 */
 	size_t batch;
 	std::vector<char> elim;
 	std::vector<char> live;	/* peers that met every deadline (local view) */
@@ -165,8 +165,8 @@ class RobustMPC : public MPC {
 		}
 	}
 
-	/* Every message is one array of field elements, sent at Q_BITS = 37 bits
-	 * each (the internal representation is below q < 2^37) instead of a
+	/* Every message is one array of field elements, sent at Q_BITS = 38 bits
+	 * each (the internal representation is below q < 2^38) instead of a
 	 * 64-bit limb: 42% less traffic. */
 	static size_t packed_bytes(size_t k) {
 		return (k * Q_BITS + 7) / 8;
@@ -286,12 +286,16 @@ class RobustMPC : public MPC {
 		}
 	}
 
-	/* x^((q - 5) / 8). For q = 2^37 - 571 the exponent is
-	 * 2^34 - 72 = 8 (16 (2^27 - 1) + 7), and x^(2^27 - 1) has the addition
-	 * chain 1, 2, 3, 6, 12, 24, 27: 33 squarings and 7 products instead of
-	 * about 64 for square-and-multiply. Other q: the generic power. */
+	/* x^((q - 5) / 8) by an addition chain: 34 squarings and 8 products for
+	 * q = 2^38 - 315, instead of about 70 for square-and-multiply. There the
+	 * exponent is 2^35 - 40 = 8 (8 (2^29 - 1) + 3), and x^(2^29 - 1) comes
+	 * from the chain 1, 2, 3, 6, 12, 24, 27, 29. For q = 2^37 - 571 (the
+	 * previous draft) it is 2^34 - 72 = 8 (16 (2^27 - 1) + 7). Other q: the
+	 * generic power. */
 	static Field pow_q5_8(const Field& x) {
-		if (RING_Q != (((uint64_t) 1 << 37) - 571)) return fpow(x, (RING_Q - 5) / 8);
+		const bool q38 = RING_Q == (((uint64_t) 1 << 38) - 315);
+		const bool q37 = RING_Q == (((uint64_t) 1 << 37) - 571);
+		if (!q38 && !q37) return fpow(x, (RING_Q - 5) / 8);
 		auto sq = [](Field y, int k) {
 			for (int i = 0; i < k; i++) y = fmul(y, y);
 			return y;
@@ -303,7 +307,9 @@ class RobustMPC : public MPC {
 		const Field t12 = fmul(sq(t6, 6), t6);
 		const Field t24 = fmul(sq(t12, 12), t12);
 		const Field t27 = fmul(sq(t24, 3), t3);
-		return sq(fmul(sq(t27, 4), t3), 3);	/* ((x^(2^27-1))^16 x^7)^8 */
+		if (q37) return sq(fmul(sq(t27, 4), t3), 3);	/* ((x^(2^27-1))^16 x^7)^8 */
+		const Field t29 = fmul(sq(t27, 2), t2);		/* x^(2^29 - 1) */
+		return sq(fmul(sq(t29, 3), t2), 3);		/* ((x^(2^29-1))^8 x^3)^8 */
 	}
 
 	/* x^e */
@@ -1583,7 +1589,7 @@ class RobustMPC : public MPC {
 
 public:
 	RobustMPC(CryptoPlayer& P, size_t batch, double timeout) : P(P),
-			n(P.num_players()), me(P.my_num()), t(1), reps((40 + 36) / 37),
+			n(P.num_players()), me(P.my_num()), t(1), reps((40 + Q_BITS - 1) / Q_BITS),
 			batch(batch), elim(n, 0), live(n, 1), timeout(timeout),
 			disputed(n, 0), complained(n, 0) {
 		if (n < 3 * t + 1) {

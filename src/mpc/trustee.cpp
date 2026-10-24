@@ -88,10 +88,6 @@ static int64_t centre_u64(uint64_t x) {
 /* Conversion pairs (Appendix E)                                              */
 /*----------------------------------------------------------------------------*/
 
-/* Conversion pairs r' = 3 u + d from UBITS shared bits of u and one base-3
- * digit d, with q = 3 m + 1 and m < 2^UBITS. */
-#define UBITS 	(Q_BITS - 1)
-
 /* One shared digit as its one-hot indicators [d = 0], [d = 1], [d = 2]. */
 struct Digit {
 	SShare i0, i1, i2;
@@ -144,7 +140,7 @@ static void gen_digits(MPC& mpc, size_t n,
  * Bit j gives the pair (E_j, G_j) = ([a_j = r_j], [a_j < r_j]): (1 - r_j, r_j)
  * for a_j = 0 and (r_j, 0) for a_j = 1, both linear. Adjacent segments, high
  * h and low l, combine as (E, G) = (E_h E_l, G_h + E_h G_l), so a balanced
- * tree over the bits takes ceil(log2 nbits) rounds (6 for 37 bits), all
+ * tree over the bits takes ceil(log2 nbits) rounds (6 for 38 bits), all
  * comparisons together. Products with a G known to be 0 are skipped, E is
  * computed only where a parent needs it, and a node is computed once for
  * all comparisons on the same source with the same public bits in its
@@ -359,62 +355,110 @@ static void cmp_ripple(MPC& mpc, const std::vector<uint64_t>& a,
 	gt = b;
 }
 
-/* `count` conversion pairs ([r_q], [d]): r' = 3 u + d uniform on
- * [0, 3 2^UBITS), kept iff r' < q, i.e.
- *   [r' < q] = [u < m] + [u = m] [d = 0],
- * acceptance q / (3 2^UBITS) = 2/3. The comparison tree gives [m < u] and
- * [m = u], so [u < m] = 1 - [m < u] - [m = u]. Then r_q = r' - floor(q/2)
- * is uniform on the centred representatives, and r_q mod p is
- * (d - floor(q/2)) mod p, so only [d] is kept. */
+/* [r < q] for n shared base-3 numbers r = sum_j 3^j d_j given by their
+ * one-hot digits dg[j * n + k], against the public q (Appendix E, (13)).
+ * Digit j gives the linear pair (E_j, L_j) = ([d_j = q_j], [d_j < q_j]);
+ * adjacent segments, high h and low l, combine as
+ * (E, L) = (E_h E_l, L_h + E_h L_l), in a balanced tree over the digits
+ * (ceil(log2 np) rounds, all comparisons together). */
+static void lt_q_base3(MPC& mpc, const std::vector<Digit>& dg, size_t n,
+		const std::vector<int>& qd, std::vector<SShare>& lt) {
+	const int np = qd.size();
+	/* segments, most significant digit first */
+	std::vector<std::vector<SShare>> E, L;
+	for (int j = np - 1; j >= 0; j--) {
+		std::vector<SShare> e(n), l(n);
+		for (size_t k = 0; k < n; k++) {
+			const Digit& d = dg[(size_t) j * n + k];
+			switch (qd[j]) {
+			case 0: e[k] = d.i0; l[k] = cst(0); break;
+			case 1: e[k] = d.i1; l[k] = d.i0; break;
+			default: e[k] = d.i2; l[k] = d.i0 + d.i1; break;
+			}
+		}
+		E.push_back(e);
+		L.push_back(l);
+	}
+	while (E.size() > 1) {
+		const size_t pairs = E.size() / 2;
+		const bool last = E.size() == 2;	/* the root needs no E */
+		std::vector<SShare> x, y, z;
+		for (size_t i = 0; i < pairs; i++) {
+			x.insert(x.end(), E[2 * i].begin(), E[2 * i].end());
+			y.insert(y.end(), L[2 * i + 1].begin(), L[2 * i + 1].end());
+			if (!last) {
+				x.insert(x.end(), E[2 * i].begin(), E[2 * i].end());
+				y.insert(y.end(), E[2 * i + 1].begin(), E[2 * i + 1].end());
+			}
+		}
+		mpc.mul(x, y, z);
+		std::vector<std::vector<SShare>> E2, L2;
+		size_t off = 0;
+		for (size_t i = 0; i < pairs; i++) {
+			std::vector<SShare> l(n), e;
+			for (size_t k = 0; k < n; k++) l[k] = L[2 * i][k] + z[off + k];
+			off += n;
+			if (!last) {
+				e.assign(z.begin() + off, z.begin() + off + n);
+				off += n;
+			}
+			E2.push_back(e);
+			L2.push_back(l);
+		}
+		if (E.size() & 1) {
+			E2.push_back(E.back());
+			L2.push_back(L.back());
+		}
+		E.swap(E2);
+		L.swap(L2);
+	}
+	lt = L[0];
+}
+
+/* `count` conversion pairs ([r_q], [d_0]) as in Appendix E: r' =
+ * sum_(j < np) 3^j d_j from np = ceil(log_3 q) shared base-3 digits (24 for
+ * q = 2^38 - 315), kept iff r' < q (acceptance q / 3^np = 0.973), decided by
+ * the comparison above. Then r_q = r' - floor(q/2) is uniform on the centred
+ * representatives, and r_q mod p is (d_0 - floor(q/2)) mod p, so only [d_0]
+ * is kept besides [r_q]. */
 static void gen_pairs(MPC& mpc, size_t count,
 		std::vector<SShare>& rq, std::vector<SShare>& d0, size_t& proposed) {
-	const uint64_t m = RING_Q / 3;
-	if (RING_Q % 3 != 1 || (m >> UBITS) != 0 || !((m >> (UBITS - 1)) & 1)) {
-		throw std::runtime_error("gen_pairs: needs q = 1 mod 3, 2^(UBITS-1) <= q/3 < 2^UBITS");
-	}
+	std::vector<int> qd;	/* q's base-3 digits, least significant first */
+	for (uint64_t t = RING_Q; t; t /= 3) qd.push_back((int) (t % 3));
+	const int np = qd.size();
+	uint64_t p3 = 1;
+	for (int j = 0; j < np; j++) p3 *= 3;
 	rq.clear();
 	d0.clear();
 	proposed = 0;
 	while (rq.size() < count) {
-		size_t B = (count - rq.size()) * 3 / 2 + 16;
+		/* expected acceptance q / 3^np, with some slack */
+		const size_t missing = count - rq.size();
+		const size_t B = (size_t) ((double) missing * (double) p3 / (double) RING_Q * 1.02) + 16;
 		proposed += B;
-		std::vector<std::vector<SShare>> u(UBITS, std::vector<SShare>(B));
-		for (int j = 0; j < UBITS; j++)
-			for (size_t k = 0; k < B; k++)
-				u[j][k] = mpc.bit();
 		std::vector<Digit> dg;
-		gen_digits(mpc, B, dg);
-
-		std::vector<SShare> gt, eqm, lt(B), x, y, z;
-		std::vector<uint64_t> av(B, m);
-		std::vector<size_t> src(B);
-		for (size_t k = 0; k < B; k++) src[k] = k;
-		auto bitf = [&](size_t k, int j) -> SShare { return u[j][k]; };
-		/* the comparison and [u = m] [d = 0] in a fast region, recomputed with
-		 * Beaver triples if its check fails */
+		gen_digits(mpc, (size_t) np * B, dg);
+		std::vector<SShare> lt;
+		/* the comparison in a fast region, recomputed with Beaver triples if
+		 * its check fails */
 		for (int pass = 0; pass < 2; pass++) {
 			if (pass == 0) mpc.fast_begin();
-			cmp_tree(mpc, av, src, UBITS, bitf, gt, &eqm);
-			for (size_t k = 0; k < B; k++) lt[k] = cst(1) - gt[k] - eqm[k];
-			x.assign(eqm.begin(), eqm.end());
-			y.resize(B);
-			for (size_t k = 0; k < B; k++) y[k] = dg[k].i0;
-			mpc.mul(x, y, z);
+			lt_q_base3(mpc, dg, B, qd, lt);
 			if (pass == 1 || mpc.fast_end()) break;
 		}
-		/* + [u = m] [d = 0] */
-		for (size_t k = 0; k < B; k++) lt[k] = lt[k] + z[k];
 		std::vector<uint64_t> ok;
 		mpc.open(lt, 0, B, ok);
 		for (size_t k = 0; k < B && rq.size() < count; k++) {
 			if (ok[k] != 1) continue;
-			SShare d = dg[k].i1 + dg[k].i2 + dg[k].i2;
-			SShare r = d;
-			for (int j = 0; j < UBITS; j++) {
-				r = r + u[j][k] * u64_to_field(3 * ((uint64_t) 1 << j));
+			SShare r = cst(0);
+			uint64_t w = 1;
+			for (int j = 0; j < np; j++, w *= 3) {
+				const Digit& d = dg[(size_t) j * B + k];
+				r = r + (d.i1 + d.i2 + d.i2) * u64_to_field(w);
 			}
+			const Digit& dlow = dg[k];
 			rq.push_back(r - cst(RING_Q / 2));
-			d0.push_back(d);
+			d0.push_back(dlow.i1 + dlow.i2 + dlow.i2);
 		}
 	}
 }
@@ -532,7 +576,7 @@ static void mask_reject(MPC& mpc, const Masks& cand, size_t B,
 }
 
 /* `count` masks, each kept only if r < q (rejected with probability
- * 571 / 2^37). */
+ * 315 / 2^38). */
 static void gen_masks(MPC& mpc, size_t count,
 		Masks& m) {
 	m.bits.assign(QBITS, {});

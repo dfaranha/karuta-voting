@@ -222,8 +222,8 @@ uint64_t ring_norm_inf(const nmod_poly_t a) {
 	return norm;
 }
 
-/* Centred coefficients are below 2^36, so each square is below 2^72 and the
- * sum of N of them below 2^82: exact in 128 bits whatever the input. */
+/* Centred coefficients are below 2^37, so each square is below 2^74 and the
+ * sum of N of them below 2^84: exact in 128 bits whatever the input. */
 unsigned __int128 ring_norm2_sqr(const nmod_poly_t a) {
 	unsigned __int128 norm = 0;
 
@@ -234,8 +234,8 @@ unsigned __int128 ring_norm2_sqr(const nmod_poly_t a) {
 	return norm;
 }
 
-/* Rejection on Q_BITS-bit words: q is within 571 of 2^37, so a redraw happens
- * with probability 2^-27.8 per coefficient. */
+/* Rejection on Q_BITS-bit words: q is within 315 of 2^38, so a redraw happens
+ * with probability 2^-29.7 per coefficient. */
 void ring_sample_uniform(nmod_poly_t a, prg_t *prg) {
 	uint64_t buf[RING_N];
 	const uint64_t mask = ((uint64_t) 1 << Q_BITS) - 1;

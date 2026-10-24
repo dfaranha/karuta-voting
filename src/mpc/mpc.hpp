@@ -84,8 +84,8 @@ static inline Field fsub(const Field& a, const Field& b) {
 	return field_from_raw(x >= y ? x - y : x + RING_Q - y);
 }
 
-/* a uniform field element: 37 random bits until below q (acceptance
- * 1 - 2^-27.8); uniform raw values are uniform field elements */
+/* a uniform field element: Q_BITS random bits until below q (acceptance
+ * 1 - 2^-29.7); uniform raw values are uniform field elements */
 static inline Field frand(PRNG& G) {
 	for (;;) {
 		const uint64_t w = G.get_word() & (((uint64_t) 1 << Q_BITS) - 1);
