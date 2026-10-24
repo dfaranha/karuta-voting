@@ -5,35 +5,40 @@
  * trustees' key generation and decryption (src/mpc/trustee.cpp; driven by
  * scripts/e2e.sh):
  *
- *   e2e cast <dir> <tau> [candidates = 8]
+ *   e2e cast <dir> <tau> <election id> [candidates = 8]
  *       tau voters each pick a candidate j and cast Enc(pk, X^j) with a
  *       Pi_Ballot proof, which the bulletin board verifies; then XI1 mix
  *       servers in turn shuffle the batch with a Pi_Shuffle proof, each
  *       verified before the next server runs. Reads the public key the
  *       trustees agree on (<dir>/pk-P<i>.bin, see io_read_agreed_pk); writes
- *       the bulletin board: <dir>/election.bin (the election's identifier,
- *       random), credentials.bin (each voter's credential, here a stand-in
- *       derived from the voter's index; a deployment would use the voter's
- *       identity or a pseudonymous credential), ballots.bin and
- *       ballot-proofs.bin (each proof bound to the election and the voter's
- *       credential, see ballot_context), then
+ *       the bulletin board: credentials.bin (each voter's credential, here
+ *       a stand-in derived from the voter's index; a deployment would use the
+ *       voter's identity or a pseudonymous credential), ballots.bin and
+ *       ballot-proofs.bin (each proof bound to the election id, any text
+ *       fixed beforehand, and the voter's credential, see ballot_context),
+ *       then
  *       per server s = 1 .. XI1 its output mix-<s>.bin and proof
  *       shuffle-<s>.bin, and mixed.bin (the last output, for the trustees);
  *       and, as a test oracle only, <dir>/votes.bin (the votes in the order
  *       cast).
  *
- *   e2e verify <dir> <tau>
+ *   e2e verify <dir> <tau> <election id>
  *       Verifies the bulletin board from the files alone, as anyone (and
- *       every trustee, before decrypting) would: every ballot proof, under
- *       the election's identifier and its voter's credential, every
+ *       every trustee, before decrypting) would: the public key the trustees
+ *       agree on; that the credentials are the eligible voters', each once;
+ *       every ballot proof, under the given election id (not one from the
+ *       board) and its voter's credential; every
  *       shuffle proof in the chain from ballots.bin, and that mixed.bin is
  *       the last server's output.
  *
  *   e2e check <dir> [tally file = tally.bin] [decryption proofs]
- *       Verifies a trustee's decryption proofs (Pi_TShort, per batch of W_D,
- *       against mixed.bin and the plaintexts), if given; then compares its
- *       plaintexts (<dir>/<tally file>) with the votes as multisets, and
- *       prints the tally.
+ *             [candidates = 8]
+ *       Checks that mixed.bin is the last mix server's output, verifies a
+ *       trustee's decryption proofs (Pi_TShort, per batch of W_D, against
+ *       mixed.bin and the plaintexts) if given, and prints the tally of the
+ *       valid ballots (X^j, j < candidates) and the number of invalid ones;
+ *       with the test oracle votes.bin present, also compares the
+ *       plaintexts with the votes as multisets.
  *
  * Single-threaded; the LaZer proofs run on one thread with a large stack.
  */
@@ -53,7 +58,7 @@
 #include "fastrandombytes.h"
 #include "sha.h"
 
-static const char *dir, *tally_name = "tally.bin", *dproof_name = NULL;
+static const char *dir, *tally_name = "tally.bin", *dproof_name = NULL, *election = NULL;
 static int tau, ncand = 8, status = 0;
 
 static double now(void) {
@@ -131,13 +136,11 @@ static void *cast(void *arg) {
 	ballots = malloc(sizeof(bgv_ct_t) * tau);
 	out = malloc(sizeof(bgv_ct_t) * tau);
 
-	/* the election's identifier and the voters' credentials, published */
-	uint8_t eid[1][32], (*creds)[32] = malloc(sizeof(*creds) * tau), ctx[BALLOT_CTX_BYTES];
-	fastrandombytes(eid[0], 32);
+	/* the voters' credentials, published with their ballots */
+	uint8_t (*creds)[32] = malloc(sizeof(*creds) * tau), ctx[BALLOT_CTX_BYTES];
 	for (int k = 0; k < tau; k++) {
 		test_credential(creds[k], k);
 	}
-	ok &= write_ids("election.bin", (const uint8_t (*)[32]) eid, 1);
 	ok &= write_ids("credentials.bin", (const uint8_t (*)[32]) creds, tau);
 
 	/* voters: a candidate each, encrypted and proven under the election and
@@ -155,7 +158,7 @@ static void *cast(void *arg) {
 		nmod_poly_set_coeff_ui(&votes[k], r % ncand, 1);
 		bgv_rand_sample(&e, NULL);
 		t0 = now();
-		ballot_context(ctx, eid[0], 32, creds[k], 32);
+		ballot_context(ctx, (const uint8_t *) election, strlen(election), creds[k], 32);
 		bgv_encrypt(&ballots[k], &pk, &votes[k], &e);
 		ok &= ballot_prove(bp, ctx, &ballots[k], &pk, &votes[k], &e);
 		t_bp += now() - t0;
@@ -227,6 +230,25 @@ static void *cast(void *arg) {
 	return NULL;
 }
 
+static int cmp_id(const void *a, const void *b) {
+	return memcmp(a, b, 32);
+}
+
+/* The n credentials are the n eligible ones, each once. */
+static int eligible(const uint8_t (*creds)[32], int n) {
+	uint8_t (*a)[32] = malloc(sizeof(*a) * n), (*e)[32] = malloc(sizeof(*e) * n);
+	memcpy(a, creds, sizeof(*a) * n);
+	for (int k = 0; k < n; k++) {
+		test_credential(e[k], k);
+	}
+	qsort(a, n, 32, cmp_id);
+	qsort(e, n, 32, cmp_id);
+	const int ok = memcmp(a, e, sizeof(*a) * n) == 0;
+	free(a);
+	free(e);
+	return ok;
+}
+
 /* The bulletin board, from the files alone. */
 static void *verify(void *arg) {
 	char p[4096], name[64];
@@ -249,22 +271,30 @@ static void *verify(void *arg) {
 
 	/* every ballot proof, under the election and its voter's credential */
 	if (ok) {
-		uint8_t eid[1][32], (*creds)[32] = malloc(sizeof(*creds) * tau), ctx[BALLOT_CTX_BYTES];
+		uint8_t (*creds)[32] = malloc(sizeof(*creds) * tau), ctx[BALLOT_CTX_BYTES];
 		ballot_proof_t *bp = ballot_proof_new();
-		ok = read_ids("election.bin", eid, 1) && read_ids("credentials.bin", creds, tau);
+		ok = read_ids("credentials.bin", creds, tau);
+		/* one ballot per eligible voter: the credentials must be exactly the
+		 * eligible ones, each once (here the stand-ins; a deployment checks
+		 * against its list of eligible credentials), or a ballot could be
+		 * copied into another voter's slot under the copied credential */
+		const int elig = ok && eligible(creds, tau);
+		printf("board: credentials %s\n", !ok ? "MISSING OR MALFORMED" : elig
+				? "are the eligible voters', each once" : "ARE NOT THE ELIGIBLE VOTERS', EACH ONCE");
+		ok = ok && elig;
 		path(p, sizeof(p), "ballot-proofs.bin");
 		FILE *f = ok ? io_open_words(p, (uint64_t) tau * ballot_proof_words()) : NULL;
 		ok = f != NULL;
 		for (int k = 0; k < tau && ok; k++) {
 			ok = ballot_proof_read(f, bp);
-			ballot_context(ctx, eid[0], 32, creds[k], 32);
+			ballot_context(ctx, (const uint8_t *) election, strlen(election), creds[k], 32);
 			if (ok && !ballot_verify(bp, ctx, &in[k], &pk)) nbad++;
 		}
 		ok = io_close_words(f, ok);
 		ballot_proof_free(bp);
 		free(creds);
-		printf("board: %d ballot proofs %s\n", tau, !ok ? "MISSING OR MALFORMED"
-				: nbad ? "WITH FAILURES" : "verify");
+		printf("board: %d ballot proofs %s\n", tau, !elig ? "not checked"
+				: !ok ? "MISSING OR MALFORMED" : nbad ? "WITH FAILURES" : "verify");
 		ok = ok && !nbad;
 	}
 
@@ -358,49 +388,93 @@ static int cmp_poly(const void *a, const void *b) {
 	return 0;
 }
 
+/* A valid ballot: X^j for a candidate j < ncand. Pi_Ballot proves only that
+ * a plaintext is ternary, so anything else (several candidates, -1 entries,
+ * a blank) can be cast and is set aside here, in public, after decryption. */
+static int valid_vote(const nmod_poly_t m, int *j) {
+	int ones = 0;
+	for (slong i = 0; i < RING_N; i++) {
+		ulong c = nmod_poly_get_coeff_ui(m, i);
+		if (c == 1 && i < ncand) {
+			ones++;
+			*j = (int) i;
+		} else if (c != 0) {
+			return 0;
+		}
+	}
+	return ones == 1;
+}
+
+/* mixed.bin is the last mix server's output, as e2e verify checked */
+static int mixed_is_last(void) {
+	char p[4096], name[64];
+	bgv_ct_t *a = NULL, *b = NULL;
+	int na = 0, nb = 0, ok;
+	path(p, sizeof(p), "mixed.bin");
+	ok = io_read_cts(p, &a, &na);
+	snprintf(name, sizeof(name), "mix-%d.bin", XI1);
+	path(p, sizeof(p), name);
+	ok = ok && io_read_cts(p, &b, &nb) && na == nb;
+	for (int k = 0; k < na && ok; k++) {
+		for (int j = 0; j < BGV_K && ok; j++) ok = nmod_poly_equal(a[k].c1[j], b[k].c1[j]);
+		ok = ok && nmod_poly_equal(a[k].c2, b[k].c2);
+	}
+	if (a) io_free_cts(a, na);
+	if (b) io_free_cts(b, nb);
+	return ok;
+}
+
 static int check(void) {
 	char p[4096];
-	nmod_poly_struct *votes, *tally;
-	int nv, nt, ok;
+	nmod_poly_struct *votes = NULL, *tally;
+	int nv = 0, nt, ok = 1, oracle;
 
-	path(p, sizeof(p), "votes.bin");
-	ok = io_read_polys(p, &votes, &nv);
 	path(p, sizeof(p), tally_name);
-	ok = ok && io_read_polys(p, &tally, &nt);
-	if (!ok || nv != nt) {
-		fprintf(stderr, "e2e: cannot read the votes and the tally, or their "
-				"counts differ\n");
+	if (!io_read_polys(p, &tally, &nt)) {
+		fprintf(stderr, "e2e: cannot read %s\n", p);
 		return 1;
 	}
-	const int dok = dproof_name == NULL || verify_decryption(tally, nt);
-	qsort(votes, nv, sizeof(nmod_poly_struct), cmp_poly);
-	qsort(tally, nt, sizeof(nmod_poly_struct), cmp_poly);
-	for (int k = 0; k < nv && ok; k++) {
-		ok = cmp_poly(&votes[k], &tally[k]) == 0;
+	const int mok = mixed_is_last();
+	if (!mok) printf("MIXED.BIN IS NOT THE LAST SERVER'S OUTPUT; ");
+	const int dok = mok && (dproof_name == NULL || verify_decryption(tally, nt));
+	/* the tally, of valid ballots only */
+	int *count = calloc(ncand, sizeof(int)), invalid = 0, j;
+	for (int k = 0; k < nt; k++) {
+		if (valid_vote(&tally[k], &j)) count[j]++;
+		else invalid++;
 	}
 	printf("tally:");
-	for (int j = 0; j < RING_N; j++) {
-		int c = 0;
-		for (int k = 0; k < nt; k++) {
-			c += nmod_poly_get_coeff_ui(&tally[k], j) == 1;
-		}
-		if (c) {
-			printf(" candidate %d: %d;", j, c);
-		}
+	for (j = 0; j < ncand; j++) {
+		if (count[j]) printf(" candidate %d: %d;", j, count[j]);
 	}
-	printf(" %s\n", ok ? "the decrypted ballots are exactly the votes cast"
-			: "THE DECRYPTED BALLOTS DIFFER FROM THE VOTES CAST");
-	io_free_polys(votes, nv);
+	printf(" invalid ballots: %d", invalid);
+	free(count);
+	/* the test oracle, if present: the votes cast */
+	path(p, sizeof(p), "votes.bin");
+	oracle = io_read_polys(p, &votes, &nv);
+	if (oracle) {
+		ok = nv == nt;
+		qsort(votes, nv, sizeof(nmod_poly_struct), cmp_poly);
+		qsort(tally, nt, sizeof(nmod_poly_struct), cmp_poly);
+		for (int k = 0; k < nv && ok; k++) {
+			ok = cmp_poly(&votes[k], &tally[k]) == 0;
+		}
+		printf("; %s", ok ? "the decrypted ballots are exactly the votes cast"
+				: "THE DECRYPTED BALLOTS DIFFER FROM THE VOTES CAST");
+		io_free_polys(votes, nv);
+	}
+	printf("\n");
 	io_free_polys(tally, nt);
 	return !ok || !dok;
 }
 
 int main(int argc, char *argv[]) {
-	if (argc >= 4 && strcmp(argv[1], "cast") == 0) {
+	if (argc >= 5 && strcmp(argv[1], "cast") == 0) {
 		dir = argv[2];
 		tau = atoi(argv[3]);
-		if (argc >= 5) {
-			ncand = atoi(argv[4]);
+		election = argv[4];
+		if (argc >= 6) {
+			ncand = atoi(argv[5]);
 		}
 		if (tau <= 0 || tau % SHUFFLE_W != 0 || ncand < 1 || ncand > RING_N) {
 			fprintf(stderr, "e2e: tau must be a positive multiple of %d\n", SHUFFLE_W);
@@ -411,9 +485,10 @@ int main(int argc, char *argv[]) {
 		ring_finish();
 		return status;
 	}
-	if (argc >= 4 && strcmp(argv[1], "verify") == 0) {
+	if (argc >= 5 && strcmp(argv[1], "verify") == 0) {
 		dir = argv[2];
 		tau = atoi(argv[3]);
+		election = argv[4];
 		if (tau <= 0 || tau % SHUFFLE_W != 0) {
 			fprintf(stderr, "e2e: tau must be a positive multiple of %d\n", SHUFFLE_W);
 			return 1;
@@ -431,12 +506,20 @@ int main(int argc, char *argv[]) {
 		if (argc >= 5) {
 			dproof_name = argv[4];
 		}
+		if (argc >= 6) {
+			ncand = atoi(argv[5]);
+		}
+		if (ncand < 1 || ncand > RING_N) {
+			fprintf(stderr, "e2e: candidates must be in [1, %d]\n", RING_N);
+			return 1;
+		}
 		ring_setup();
 		int r = check();
 		ring_finish();
 		return r;
 	}
-	fprintf(stderr, "usage: %s cast <dir> <tau> [candidates] | verify <dir> <tau> | "
-			"check <dir> [tally file] [decryption proofs]\n", argv[0]);
+	fprintf(stderr, "usage: %s cast <dir> <tau> <election id> [candidates] | "
+			"verify <dir> <tau> <election id> | "
+			"check <dir> [tally file] [decryption proofs] [candidates]\n", argv[0]);
 	return 1;
 }

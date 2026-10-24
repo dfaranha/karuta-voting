@@ -1304,8 +1304,8 @@ int main(int argc, char *argv[]) {
 		t_keygen = ms_since(t0);
 	}
 	if (keygen_only) {
-		/* publish pk (party 0) and keep this trustee's shares; in a
-		 * deployment the share file would be encrypted at rest */
+		/* publish the key as this trustee saw it opened, and keep its shares
+		 * (mode 0600; in a deployment also encrypted at rest) */
 		std::vector<nmod_poly_struct> sh(2 * BGV_K);
 		for (int i = 0; i < 2 * BGV_K; i++) {
 			ring_init(&sh[i]);
@@ -1410,6 +1410,8 @@ int main(int argc, char *argv[]) {
 	FILE *fdp = NULL;
 	int dpok = 1;
 	if (decrypt) {
+		/* no tally from an earlier run may outlive a failed one */
+		unlink((dir + "/tally-P" + std::to_string(me) + ".bin").c_str());
 		uint64_t words = 0;
 		for (int k = 0; k < NCT; k += TS_WD) words += tshort_proof_words(std::min(TS_WD, NCT - k));
 		const std::string df = dir + "/dproofs-P" + std::to_string(me) + ".bin";
@@ -1540,6 +1542,7 @@ int main(int argc, char *argv[]) {
 			tshort_prove(mpc, wc, &pk, bct, cx, nb, &pc, masks, mpos, t_masks);
 			vbad |= tshort_verify(&pc, &pk, bct, cx, nb);
 			tshort_proof_clear(&pc);
+			sodium_memzero(wc.data(), sizeof(SShare) * wc.size());
 			for (int b = 0; b < nb; b++) ring_clear(&cx[b]);
 		}
 		/* a wrong plaintext must not verify with the same proof */

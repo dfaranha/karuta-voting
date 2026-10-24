@@ -18,7 +18,8 @@
  * Like Pi_Shuffle it drives lnp_tbox_prove directly: LaZer's high-level
  * lnp_prover_* API is untested in LaZer itself and its statement setter
  * indexes the caller's arrays from QUADEQ_INPUT_OFF. The transcript hash binds
- * pk, the ciphertext and t_A1 before the proof's own Fiat-Shamir.
+ * the context (election id and voter credential, see ballot_context), pk, the
+ * ciphertext and t_A1 before the proof's own Fiat-Shamir.
  */
 
 #include <string.h>

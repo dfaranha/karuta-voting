@@ -648,7 +648,7 @@ class RobustMPC : public MPC {
 		const std::vector<int> act = active();
 		const int na = act.size();
 		if (elim[me] || t_left() == 0 || na != 4) {
-			ropen_lazy(mine, sec);	/* everyone left honest: one share, no check */
+			ropen_lazy(mine, sec);	/* t_left = 0: one share; otherwise ropen */
 			return;
 		}
 		const size_t K = mine.size();
@@ -1042,7 +1042,9 @@ class RobustMPC : public MPC {
 				out[j].append(k.data(), 32);
 			}
 		}
-		xchg(out, got);
+		/* asymmetric: leaders send, the others may send nothing; a party
+		 * receives at most one key per set */
+		xchg(out, got, 32 * ns);
 		for (int j = 0; j < n; j++) {
 			if (j == me) continue;
 			size_t cnt = 0;
@@ -1572,6 +1574,8 @@ public:
 		if (n < 3 * t + 1) {
 			throw std::runtime_error("robust: needs n >= 4 for t = 1");
 		}
+		region_recomb.assign(n, 0);
+		region_elim.assign(n, 0);
 		Field::init_field(bigint((unsigned long) RING_Q));
 		conv_init();
 		G.ReSeed();

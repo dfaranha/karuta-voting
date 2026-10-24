@@ -10,6 +10,10 @@ src=${2:-$root/build/election}
 work=$root/build/board-test
 e2e=$root/build/e2e
 fail=0
+# the election id the board must be verified against, fixed beforehand
+eid=$(cat "$src/election-id.txt")
+# words per ballot proof, from the file (header 24 bytes)
+bwords=$(( ($(stat -c %s "$src/ballot-proofs.bin") - 24) / 8 / tau ))
 
 # flip one bit of the file at a byte offset (negative: from the end)
 flip() {
@@ -21,12 +25,13 @@ open(p, "wb").write(b)' "$1" "$2"
 }
 
 # case <description> <command on $work, that tampers> <verify|check>
+#   [election id to verify against, default the election's]
 case_() {
     rm -rf "$work"
     cp -r "$src" "$work"
     eval "$2"
     if [ "$3" = verify ]; then
-        "$e2e" verify "$work" "$tau" > /dev/null 2>&1 && r=0 || r=1
+        "$e2e" verify "$work" "$tau" "${4:-$eid}" > /dev/null 2>&1 && r=0 || r=1
     else
         "$e2e" check "$work" tally-P0.bin dproofs-P0.bin > /dev/null 2>&1 && r=0 || r=1
     fi
@@ -39,11 +44,11 @@ accepted() {
     rm -rf "$work"
     cp -r "$src" "$work"
     eval "$2"
-    if "$e2e" verify "$work" "$tau" > /dev/null 2>&1; then echo "still accepted: $1"
+    if "$e2e" verify "$work" "$tau" "$eid" > /dev/null 2>&1; then echo "still accepted: $1"
     else echo "WRONGLY REJECTED: $1"; fail=1; fi
 }
 
-"$e2e" verify "$src" "$tau" > /dev/null && "$e2e" check "$src" tally-P0.bin dproofs-P0.bin > /dev/null \
+"$e2e" verify "$src" "$tau" "$eid" > /dev/null && "$e2e" check "$src" tally-P0.bin dproofs-P0.bin > /dev/null \
     || { echo "the untampered election does not verify"; exit 1; }
 case_ "the public key replaced in two trustees' files" 'flip "$work/pk-P0.bin" 100; flip "$work/pk-P1.bin" 100' verify
 case_ "the public key missing from two trustees' files" 'rm "$work/pk-P2.bin" "$work/pk-P3.bin"' verify
@@ -61,7 +66,12 @@ p = sys.argv[1]; b = bytearray(open(p, \"rb\").read()); b[-1] = 0x40; open(p, \"
 case_ "two ballots attributed to each other's voters" 'python3 -I -c "import sys
 p = sys.argv[1]; b = bytearray(open(p, \"rb\").read()); h = 24
 b[h:h + 32], b[h + 32:h + 64] = b[h + 32:h + 64], b[h:h + 32]; open(p, \"wb\").write(b)" "$work/credentials.bin"' verify
-case_ "the ballots verified under another election" 'flip "$work/election.bin" -1' verify
+case_ "the ballots verified under another election" ':' verify "$eid-other"
+case_ "a ballot copied, with its proof and credential, into another voter's slot" 'python3 -I -c "import sys
+for p, h, u in ((sys.argv[1], 16, 3 * 1024 * 8), (sys.argv[2], 24, int(sys.argv[4]) * 8), (sys.argv[3], 24, 32)):
+    b = bytearray(open(p, \"rb\").read()); b[h + u:h + 2 * u] = b[h:h + u]; open(p, \"wb\").write(b)" \
+    "$work/ballots.bin" "$work/ballot-proofs.bin" "$work/credentials.bin" "$bwords"' verify
+case_ "a credential not among the eligible voters'" 'flip "$work/credentials.bin" 30' verify
 case_ "a plaintext changed" 'flip "$work/tally-P0.bin" 24' check
 case_ "a decryption proof changed" 'flip "$work/dproofs-P0.bin" 40' check
 case_ "a decryption proof missing" 'rm "$work/dproofs-P0.bin"' check

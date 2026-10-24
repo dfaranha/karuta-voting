@@ -170,6 +170,11 @@ int io_read_agreed_pk(const char *dir, int n, bgv_pk_t *pk) {
 	char *have = calloc(n, 1);
 	int best = 0;
 
+	if (keys == NULL || have == NULL) {
+		free(keys);
+		free(have);
+		return 0;
+	}
 	for (int i = 0; i < n; i++) {
 		bgv_pk_init(&keys[i]);
 		snprintf(p, sizeof(p), "%s/pk-P%d.bin", dir, i);

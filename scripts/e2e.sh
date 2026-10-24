@@ -18,7 +18,13 @@ set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
 tau=${1:-16}
 dir=$(mkdir -p "${2:-$root/build/election}" && cd "${2:-$root/build/election}" && pwd)
-rm -f "$dir"/*.bin
+rm -f "$dir"/*.bin "$dir"/election-id.txt
+# the election's identifier, fixed before voting (a deployment would publish
+# it with the election's parameters): ballot proofs are bound to it, and the
+# board is verified against this value, not one read from the board; kept in
+# election-id.txt for later checks (scripts/test-board.sh)
+eid=karuta-$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
+echo "$eid" > "$dir/election-id.txt"
 now() { date +%s.%N; }
 # run the trustees and filter their report, keeping the trustees' exit status
 # (not grep's): set -e then stops the election if a trustee run failed
@@ -33,10 +39,10 @@ echo "== key generation (trustees)"
 trustees 4 0 "${KARUTA_PORT:-14000}" keygen "$dir"
 t1=$(now)
 echo "== voting and mixing (tau = $tau)"
-"$root/build/e2e" cast "$dir" "$tau"
+"$root/build/e2e" cast "$dir" "$tau" "$eid"
 t2=$(now)
 echo "== verification of the board"
-"$root/build/e2e" verify "$dir" "$tau"
+"$root/build/e2e" verify "$dir" "$tau" "$eid"
 t2v=$(now)
 echo "== decryption (trustees)"
 trustees 4 "$tau" "${KARUTA_PORT:-14000}" decrypt "$dir"

@@ -104,9 +104,6 @@ int tshort_check_with_t(const tshort_proof_t *pf, const bgv_pk_t *pk,
 		const bgv_ct_t *cts, const nmod_poly_struct *xps, int nb,
 		nmod_poly_t t[1 + TS_ROWS]);
 
-/* Size in bytes of a proof (c, z, r) for a batch of nb, at
- * ceil(log2 2B') bits per z coefficient, 2 bits per r coefficient and the
- * challenge as positions and signs. */
 /* The proof on file (io_create_words / io_open_words with
  * tshort_proof_words(nb) words per batch of nb). tshort_proof_read takes nb
  * from the verifier and rejects coefficients out of [0, q). Return 1 on
@@ -115,6 +112,9 @@ uint64_t tshort_proof_words(int nb);
 int tshort_proof_write(FILE *f, const tshort_proof_t *pf);
 int tshort_proof_read(FILE *f, tshort_proof_t *pf, int nb);
 
+/* Size in bytes of a proof (c, z, r) for a batch of nb, at
+ * ceil(log2 2B') bits per z coefficient, 2 bits per r coefficient and the
+ * challenge as positions and signs. */
 size_t tshort_proof_bytes(int nb);
 
 #ifdef __cplusplus
