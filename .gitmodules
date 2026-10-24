@@ -1,0 +1,11 @@
+[submodule "third_party/lattice-estimator"]
+	path = third_party/lattice-estimator
+	url = https://github.com/malb/lattice-estimator.git
+[submodule "third_party/lazer"]
+	path = third_party/lazer
+	url = git@github.com:dfaranha/lazer.git
+	branch = tbox-fixes
+[submodule "third_party/MP-SPDZ"]
+	path = third_party/MP-SPDZ
+	url = git@github.com:dfaranha/MP-SPDZ.git
+	branch = karuta-voting

@@ -1,0 +1,11 @@
+# build outputs, benchmark logs, elections and MP-SPDZ work directories
+/build/
+
+# Python caches (params)
+__pycache__/
+*.pyc
+*.o
+
+# the paper draft and the notes for its authors stay out of the repository
+/Improving_Lattice_based_Mixnets_with_MPC.pdf
+/PAPER-NOTES.md
