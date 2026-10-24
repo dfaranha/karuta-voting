@@ -158,6 +158,49 @@ Notes:
 - **Attempts:** at 2.89 expected attempts per batch, the total over 2^10 batches varies by about ±2.5% (one standard deviation, √(2.89 · 1.89) per batch).
 - **Parameters:** the paper sizes them for τ = 2^12. At τ = 2^20 the soundness terms that grow with τ need a second look; for the MPC, about 2^23 statistical checks at 2^−76 each still give about 2^−53 in all.
 
+### The whole protocol
+
+From the same measurements, linear in τ, every process single-threaded.
+
+**Time**, for every phase:
+
+| Phase | Who | Per ballot | τ = 2^12 | τ = 2^20 |
+|---|---|---|---|---|
+| Setup | trustees: key generation | — | 0.5 s | 0.5 s |
+| | trustees: preprocessing, any time before decryption (LAN / 50 ms round trips) | 0.28 s / 0.53 s | 19 / 36 min | 3.4 / 6.4 days |
+| Voting | each voter: encrypt and prove | 0.20 s | 0.2 s per voter, in parallel | the same |
+| | board: verify the ballot proofs, during voting | 0.09 s | 6 min | 26 h |
+| Mixing | each mix server: shuffle and prove | 0.245 s | 17 min, 67 min for all four | 3.0 days, 11.9 days for all four |
+| | verify one mix server | 0.12 s | 8.4 min, 34 min for all four | 36 h, 6.0 days for all four |
+| Decryption | trustees online, LAN | 0.16 s | 11 min | 1.9 days |
+| | trustees online, 50 ms round trips | 0.64 s | 44 min | 7.8 days |
+| Audit | anyone: verify the ballots, the 4 shuffles and the decryption proofs | about 0.58 s | about 40 min | about 7 days |
+
+The decryption proofs' verification was not timed on its own; by operation count it is about 1 ms per ballot, negligible next to the shuffles.
+
+**From the close of voting to the tally**, with the trustees' preprocessing done beforehand:
+
+| | τ = 2^12, LAN | τ = 2^12, 50 ms | τ = 2^20, LAN | τ = 2^20, 50 ms |
+|---|---|---|---|---|
+| Mixing | 67 min | 67 min | 11.9 days | 11.9 days |
+| Each mix verified before the next starts | + 34 min | + 34 min | + 6.0 days | + 6.0 days |
+| Trustees online | 11 min | 44 min | 1.9 days | 7.8 days |
+| In all | 78–112 min | 111–145 min | 14–20 days | 20–26 days |
+
+**Data:**
+
+| Item | Per ballot | τ = 2^12 |
+|---|---|---|
+| Ballot ciphertext | 14.6 KB | 60 MB |
+| Ballot proof, discarded once checked | 33.3 KB | 136 MB |
+| Each mix server: shuffle proof and output ciphertexts | 46.1 KB | 189 MB, 756 MB for four |
+| Decryption proofs | 7.4 KB | 30 MB |
+| Public transcript: input ciphertext, 4 mixes, decryption | 206.5 KB | 846 MB |
+| Sent by each trustee while decrypting | 12 MB | 49 GB |
+| Peak memory per mix server | 0.19 MB, plus 522 MB | 1.3 GB |
+
+The 206.5 KB per ballot (14.6 + 4 × 46.1 + 7.4) is Table 2's total exactly. For τ = 2^12, the whole pipeline after voting takes about 1.5 to 2.5 hours, single-threaded, two thirds of it the mix servers proving in sequence; the public transcript is under 1 GB.
+
 ## Findings
 
 ### The paper
