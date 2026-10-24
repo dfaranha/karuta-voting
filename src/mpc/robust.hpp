@@ -36,9 +36,23 @@
  * sent to it and its messages are empty. That is a deviation in content,
  * which the checks above already handle consistently: its shares in an
  * opening are errors that the decoding corrects, and it is eliminated at the
- * next dealing check, whose broadcast it misses. This is the
- * synchronous model: the deadline must exceed any honest party's delay,
- * otherwise an honest party counts as faulty.
+ * next dealing check, whose broadcast it misses.
+ *
+ * The protocol is GOD in the synchronous model: lock-step rounds on
+ * synchronised clocks, every honest message delivered within a known bound.
+ * The deadlines here approximate that per party (each starts when the party
+ * sends), which is not lock-step: the corrupt party can hold an honest party
+ * B until B's deadline, so that B's next message reaches another honest
+ * party A just before A's. Then if B's processing in between exceeds A's by
+ * more than A's remaining margin, A counts B as silent. What the corrupt
+ * party controls is its own messages, so every step whose cost depends on
+ * them does the same work whatever they are: openings decode with two
+ * candidate lines always (ropen), lean openings and their fallbacks are
+ * decided on broadcast values, messages are capped (patch M5), and a
+ * malformed one is read as zeros. The remaining differences between honest
+ * parties are the machines' and the network's, far below the deadline. The
+ * corrupt party can also make every round last up to the deadline, which
+ * the model allows.
  */
 
 #ifndef KARUTA_ROBUST_HPP
@@ -91,6 +105,7 @@ class RobustMPC : public MPC {
 	double timeout;
 	PRNG G;
 	std::vector<Field> X;	/* evaluation points x_i = i + 1 */
+	std::vector<std::vector<Field>> inv_dx;	/* inv_dx[u][v] = 1 / (X[v] - X[u]) */
 	std::vector<Field> mu;	/* parity check of n points of degree <= n - 2 */
 
 	/* preprocessing buffers */
@@ -566,9 +581,42 @@ class RobustMPC : public MPC {
 		}
 		const std::vector<int> act = active();
 		const int na = act.size(), a = act[0], b = act[1];
-		const Field inv_ab = (X[b] - X[a]).invert();
+		const Field inv_ab = inv_dx[a][b];
 		sec.resize(K);
 		if (slope) slope->resize(K);
+		if (na == 4 && t_left() == 1) {
+			/* The usual case, decoded with the same work whatever the shares:
+			 * with at most one wrong share, either the line through a and b
+			 * agrees with 3 of the 4 shares, or one of a and b is the wrong
+			 * one and the line through the other two does. Both lines are
+			 * always computed, so a corrupt party sending garbage cannot slow
+			 * an honest party's decoding down relative to the others', which
+			 * would bring it closer to missing their deadlines. */
+			const int c3 = act[2], d = act[3];
+			const Field inv_cd = inv_dx[c3][d];
+			for (size_t k = 0; k < K; k++) {
+				const Field m1 = fmul(fsub(sh[b][k], sh[a][k]), inv_ab);
+				const Field c1 = fsub(sh[a][k], fmul(m1, X[a]));
+				const Field m2 = fmul(fsub(sh[d][k], sh[c3][k]), inv_cd);
+				const Field c2 = fsub(sh[c3][k], fmul(m2, X[c3]));
+				const int ag1 = 2 + (sh[c3][k] == fadd(c1, fmul(m1, X[c3])))
+						+ (sh[d][k] == fadd(c1, fmul(m1, X[d])));
+				const int ag2 = 2 + (sh[a][k] == fadd(c2, fmul(m2, X[a])))
+						+ (sh[b][k] == fadd(c2, fmul(m2, X[b])));
+				if (ag1 >= 3) {
+					sec[k] = c1;
+					if (slope) (*slope)[k] = m1;
+					st_corrected += ag1 < 4;
+				} else if (ag2 >= 3) {
+					sec[k] = c2;
+					if (slope) (*slope)[k] = m2;
+					st_corrected++;
+				} else {
+					throw std::runtime_error("robust: undecodable opening");
+				}
+			}
+			return;
+		}
 		for (size_t k = 0; k < K; k++) {
 			Field m = fmul(fsub(sh[b][k], sh[a][k]), inv_ab);
 			Field c = fsub(sh[a][k], fmul(m, X[a]));
@@ -581,7 +629,7 @@ class RobustMPC : public MPC {
 				for (int u = 0; u < na && !ok; u++) {
 					for (int v = u + 1; v < na && !ok; v++) {
 						int pu = act[u], pv = act[v];
-						Field mm = (sh[pv][k] - sh[pu][k]) * (X[pv] - X[pu]).invert();
+						Field mm = (sh[pv][k] - sh[pu][k]) * inv_dx[pu][pv];
 						Field cc = sh[pu][k] - mm * X[pu];
 						int agree = 0;
 						for (int w = 0; w < na; w++) {
@@ -618,7 +666,7 @@ class RobustMPC : public MPC {
 				for (int v = u + 1; v < na && !ok; v++) {
 					const int pu = act[u], pv = act[v];
 					if (sh[pu].size() <= k || sh[pv].size() <= k) continue;
-					Field mm = (sh[pv][k] - sh[pu][k]) * (X[pv] - X[pu]).invert();
+					Field mm = (sh[pv][k] - sh[pu][k]) * inv_dx[pu][pv];
 					Field cc = sh[pu][k] - mm * X[pu];
 					int agree = 0;
 					for (int w = 0; w < na; w++) {
@@ -666,7 +714,7 @@ class RobustMPC : public MPC {
 		std::vector<Field> other;
 		unpack(in[from], K, other);
 		sec.resize(K);
-		const Field inv = (X[from] - X[me]).invert();
+		const Field inv = inv_dx[me][from];
 		crypto_hash_sha256_state st;
 		crypto_hash_sha256_init(&st);
 		for (size_t k = 0; k < K; k++) {
@@ -719,7 +767,7 @@ class RobustMPC : public MPC {
 		xchg(out, in);
 		std::vector<Field> other;
 		unpack(in[from], K, other);
-		const Field inv = (X[from] - X[me]).invert();
+		const Field inv = inv_dx[me][from];
 		sec.resize(K);
 		for (size_t k = 0; k < K; k++) {
 			Field m = (other[k] - mine[k]) * inv;
@@ -1580,6 +1628,18 @@ public:
 		conv_init();
 		G.ReSeed();
 		for (int i = 0; i < n; i++) X.push_back(u64_to_field(i + 1));
+		/* 1 / (X[v] - X[u]): the decoders' only inversions, precomputed, so
+		 * that correcting a wrong share costs a few field operations and not
+		 * an exponentiation per value. A corrupt party sending garbage then
+		 * barely slows an honest party's decoding, which matters for the
+		 * deadlines: an honest party made much slower than the others could
+		 * miss theirs (see the file comment on omissions). */
+		inv_dx.assign(n, std::vector<Field>(n));
+		for (int u = 0; u < n; u++) {
+			for (int v = 0; v < n; v++) {
+				if (u != v) inv_dx[u][v] = (X[v] - X[u]).invert();
+			}
+		}
 		for (int i = 0; i < n; i++) {
 			Field den = u64_to_field(1);
 			for (int j = 0; j < n; j++) {
