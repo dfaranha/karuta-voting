@@ -132,7 +132,7 @@ On an Intel i7-10510U laptop, every process single-threaded, the 4 trustees as 4
 - **preprocessing:** 0.20 s, plus 0.07 s of conversion pairs;
 - **in all:** about 0.43 s; observed 0.49 s per ballot of decryption wall clock at 3.06 attempts per batch.
 
-**Under WAN latency** (50 ms round trips by netem on the trustees' ports, `scripts/netem.sh`, τ = 16, preprocessing 4 ballots ahead): the trustees decrypt in 17.4 s, 1.1 s per ballot, against 2.7 s for the previous design. Per attempt on a batch of 4: 0.89 s online and 0.49 s of preprocessing; conversion pairs 0.18 s per ballot; 164 MB sent per trustee in 217 rounds. That run needed only 7 attempts for 4 batches (11.6 expected); at the expected rate it is about 1.18 s per ballot: 0.64 s online, 0.36 s of preprocessing and 0.18 s of pairs.
+**Under WAN latency** (50 ms round trips by netem on the trustees' ports, `scripts/netem.sh`, τ = 16, preprocessing 4 ballots ahead): the trustees decrypt in 17.4 s, 1.1 s per ballot, against 2.7 s for the previous design. Per attempt on a batch of 4: 0.89 s online and 0.49 s of preprocessing; conversion pairs 0.18 s per ballot; 164 MB sent per trustee in 217 rounds. That run needed only 7 attempts for 4 batches (11.6 expected); at the expected rate it is about 1.18 s per ballot: 0.64 s online, 0.36 s of preprocessing and 0.18 s of pairs. Repeated with the barrier before each coin (security fix, commit 76f8f7d): 0.80 s online and 0.47 s of preprocessing per attempt, about 1.10 s per ballot at the expected rate, so the extra round per coin is within run-to-run noise (that run needed 18 attempts, 402 rounds, 300 MB per trustee).
 
 **Material per trustee:** at τ = 64, 34.1 million shared bits were consumed, 533,000 per ballot, conversion pairs included, and no Beaver triples. At 8 bytes per share that is about 4.3 MB per ballot, so generating a whole τ = 2^12 election ahead would take about 17 GB per trustee; a deployment would pipeline it.
 
@@ -187,9 +187,9 @@ The decryption proofs' verification was not timed on its own; by operation count
 | | τ = 2^12, LAN | τ = 2^12, 50 ms | τ = 2^20, LAN | τ = 2^20, 50 ms |
 |---|---|---|---|---|
 | Mixing | 67 min | 67 min | 11.9 days | 11.9 days |
-| Each mix verified before the next starts | + 34 min | + 34 min | + 6.0 days | + 6.0 days |
+| The mixes verified, which the trustees must have done before decrypting: only the last one on the critical path if each is verified while the next server proves, all four if in sequence | + 8.4–34 min | + 8.4–34 min | + 1.5–6.0 days | + 1.5–6.0 days |
 | Trustees online | 11 min | 44 min | 1.9 days | 7.8 days |
-| In all | 78–112 min | 111–145 min | 14–20 days | 20–26 days |
+| In all | 86–112 min | 119–145 min | 15–20 days | 21–26 days |
 
 **Data:**
 
@@ -203,7 +203,9 @@ The decryption proofs' verification was not timed on its own; by operation count
 | Sent by each trustee while decrypting | 12 MB | 49 GB |
 | Peak memory per mix server | 0.19 MB, plus 522 MB | 1.3 GB |
 
-The 206.5 KB per ballot (14.6 + 4 × 46.1 + 7.4) is Table 2's total exactly. For τ = 2^12, the whole pipeline after voting takes about 1.5 to 2.5 hours, single-threaded, two thirds of it the mix servers proving in sequence; the public transcript is under 1 GB.
+The 206.5 KB per ballot (14.6 + 4 × 46.1 + 7.4) is Table 2's total exactly. For τ = 2^12, the whole pipeline after voting takes about 1.5 to 2.5 hours, single-threaded, more than half of it the mix servers proving in sequence; the public transcript is under 1 GB. (On disk, `e2e` stores proofs at 8 bytes per coefficient, about 1.7 times these sizes.)
+
+The linear extrapolation holds since commit 53784c9. Before it, every batch of a shuffle proof hashed all of v_1 .. v_(τ−1), quadratic in τ: about 21 GB of SHA-256 per proof and per verification at τ = 2^12 (some 15 s, negligible), but about 1.4 PB at τ = 2^20, on the order of ten days each. The τ = 2^20 figures above assume the fix.
 
 ## Findings
 
