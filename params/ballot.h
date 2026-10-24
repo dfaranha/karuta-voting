@@ -2,16 +2,16 @@
 // 
 // protocol is statistically complete with correctness error >= 1 - 2^(-3)
 // protocol is simulatable under MLWE(15,17,[-1,1])
-// protocol is knowledge-sound with knowledge error <= 2^(-127.0) under MSIS(11,88,2^(32.413924))
+// protocol is knowledge-sound with knowledge error <= 2^(-127.0) under MSIS(11,88,2^(33.20096))
 // 
 // Ring
 // degree d = 128
-// modulus q = 137438952901, log(q) ~ 37.0
+// modulus q = 274877906629, log(q) ~ 38.0
 // factors q = q1
 // 
 // Compression
-// D = 11
-// gamma = 421172, log(gamma) ~ 18.68405
+// D = 9
+// gamma = 1020436, log(gamma) ~ 19.960754
 // 
 // Dimensions of secrets
 // s1: m1 = 56
@@ -44,35 +44,35 @@
 // 
 // Security
 // MSIS dimension: 11
-// MSIS root hermite factor: 1.0035009
+// MSIS root hermite factor: 1.0035765
 // MLWE dimension: 15
-// MLWE root hermite factor: 1.0034684
+// MLWE root hermite factor: 1.0035515
 // 
 // Proof size
-// ~ 31.8710937500000 KiB
+// ~ 32.5117187500000 KiB
 // 
 // 50 bit moduli for degree 128: [1125899906840833, 1125899906826241]
 // bit length of products: [49, 99]
 // inverses: [1, -77158710720]
 
 #include "lazer.h"
-static const limb_t ballot_params_q_limbs[] = {137438952901UL};
+static const limb_t ballot_params_q_limbs[] = {274877906629UL};
 static const int_t ballot_params_q = {{(limb_t *)ballot_params_q_limbs, 1, 0}};
-static const limb_t ballot_params_qminus1_limbs[] = {137438952900UL};
+static const limb_t ballot_params_qminus1_limbs[] = {274877906628UL};
 static const int_t ballot_params_qminus1 = {{(limb_t *)ballot_params_qminus1_limbs, 1, 0}};
-static const limb_t ballot_params_m_limbs[] = {326325UL};
+static const limb_t ballot_params_m_limbs[] = {269373UL};
 static const int_t ballot_params_m = {{(limb_t *)ballot_params_m_limbs, 1, 0}};
-static const limb_t ballot_params_mby2_limbs[] = {163162UL};
+static const limb_t ballot_params_mby2_limbs[] = {134686UL};
 static const int_t ballot_params_mby2 = {{(limb_t *)ballot_params_mby2_limbs, 1, 0}};
-static const limb_t ballot_params_gamma_limbs[] = {421172UL};
+static const limb_t ballot_params_gamma_limbs[] = {1020436UL};
 static const int_t ballot_params_gamma = {{(limb_t *)ballot_params_gamma_limbs, 1, 0}};
-static const limb_t ballot_params_gammaby2_limbs[] = {210586UL};
+static const limb_t ballot_params_gammaby2_limbs[] = {510218UL};
 static const int_t ballot_params_gammaby2 = {{(limb_t *)ballot_params_gammaby2_limbs, 1, 0}};
-static const limb_t ballot_params_pow2D_limbs[] = {2048UL};
+static const limb_t ballot_params_pow2D_limbs[] = {512UL};
 static const int_t ballot_params_pow2D = {{(limb_t *)ballot_params_pow2D_limbs, 1, 0}};
-static const limb_t ballot_params_pow2Dby2_limbs[] = {1024UL};
+static const limb_t ballot_params_pow2Dby2_limbs[] = {256UL};
 static const int_t ballot_params_pow2Dby2 = {{(limb_t *)ballot_params_pow2Dby2_limbs, 1, 0}};
-static const limb_t ballot_params_Bsq_limbs[] = {109332333921951UL, 0UL};
+static const limb_t ballot_params_Bsq_limbs[] = {399965704428312UL, 0UL};
 static const int_t ballot_params_Bsq = {{(limb_t *)ballot_params_Bsq_limbs, 2, 0}};
 static const limb_t ballot_params_scM1_limbs[] = {8276970865617798808UL, 8054261210149026555UL, 3UL};
 static const int_t ballot_params_scM1 = {{(limb_t *)ballot_params_scM1_limbs, 3, 0}};
@@ -90,30 +90,30 @@ static const limb_t ballot_params_stdev3sq_limbs[] = {40307261UL, 0UL};
 static const int_t ballot_params_stdev3sq = {{(limb_t *)ballot_params_stdev3sq_limbs, 2, 0}};
 static const limb_t ballot_params_stdev4sq_limbs[] = {9841UL, 0UL};
 static const int_t ballot_params_stdev4sq = {{(limb_t *)ballot_params_stdev4sq_limbs, 2, 0}};
-static const limb_t ballot_params_inv2_limbs[] = {68719476450UL};
+static const limb_t ballot_params_inv2_limbs[] = {137438953314UL};
 static const int_t ballot_params_inv2 = {{(limb_t *)ballot_params_inv2_limbs, 1, 1}};
-static const limb_t ballot_params_inv4_limbs[] = {34359738225UL};
+static const limb_t ballot_params_inv4_limbs[] = {68719476657UL};
 static const int_t ballot_params_inv4 = {{(limb_t *)ballot_params_inv4_limbs, 1, 1}};
 static const unsigned int ballot_params_n[1] = {40};
 static const limb_t ballot_params_Bz3sqr_limbs[] = {27753065054UL, 0UL};
 static const int_t ballot_params_Bz3sqr = {{(limb_t *)ballot_params_Bz3sqr_limbs, 2, 0}};
 static const limb_t ballot_params_Bz4_limbs[] = {1587UL};
 static const int_t ballot_params_Bz4 = {{(limb_t *)ballot_params_Bz4_limbs, 1, 0}};
-static const limb_t ballot_params_Pmodq_limbs[] = {57534325850UL};
+static const limb_t ballot_params_Pmodq_limbs[] = {7967661981UL};
 static const int_t ballot_params_Pmodq = {{(limb_t *)ballot_params_Pmodq_limbs, 1, 1}};
 static const limb_t ballot_params_l2Bsq0_limbs[] = {5120UL};
 static const int_t ballot_params_l2Bsq0 = {{(limb_t *)ballot_params_l2Bsq0_limbs, 1, 0}};
-static const limb_t ballot_params_Ppmodq_0_limbs[] = {4661249UL};
+static const limb_t ballot_params_Ppmodq_0_limbs[] = {1273857UL};
 static const int_t ballot_params_Ppmodq_0 = {{(limb_t *)ballot_params_Ppmodq_0_limbs, 1, 0}};
-static const limb_t ballot_params_Ppmodq_1_limbs[] = {4675841UL};
+static const limb_t ballot_params_Ppmodq_1_limbs[] = {1288449UL};
 static const int_t ballot_params_Ppmodq_1 = {{(limb_t *)ballot_params_Ppmodq_1_limbs, 1, 0}};
 static const int_srcptr ballot_params_l2Bsq[] = {ballot_params_l2Bsq0};
 static const int_srcptr ballot_params_Ppmodq[] = {ballot_params_Ppmodq_0, ballot_params_Ppmodq_1};
-static const polyring_t ballot_params_ring = {{ballot_params_q, 128, 37, 7, moduli_d128, 2, ballot_params_Pmodq, ballot_params_Ppmodq, ballot_params_inv2}};
-static const dcompress_params_t ballot_params_dcomp = {{ ballot_params_q, ballot_params_qminus1, ballot_params_m, ballot_params_mby2, ballot_params_gamma, ballot_params_gammaby2, ballot_params_pow2D, ballot_params_pow2Dby2, 11, 1, 19 }};
+static const polyring_t ballot_params_ring = {{ballot_params_q, 128, 38, 7, moduli_d128, 2, ballot_params_Pmodq, ballot_params_Ppmodq, ballot_params_inv2}};
+static const dcompress_params_t ballot_params_dcomp = {{ ballot_params_q, ballot_params_qminus1, ballot_params_m, ballot_params_mby2, ballot_params_gamma, ballot_params_gammaby2, ballot_params_pow2D, ballot_params_pow2Dby2, 9, 1, 19 }};
 static const abdlop_params_t ballot_params_tbox = {{ ballot_params_ring, ballot_params_dcomp, 57, 32, 0, 6, 11, ballot_params_Bsq, 1, 2, 3, 59, 1, 15, ballot_params_scM1, ballot_params_stdev1sq, 2, 11, ballot_params_scM2, ballot_params_stdev2sq}};
 static const abdlop_params_t ballot_params_quad_eval_ = {{ ballot_params_ring, ballot_params_dcomp, 57, 32, 3, 3, 11, ballot_params_Bsq, 1, 2, 3, 59, 1, 15, ballot_params_scM1, ballot_params_stdev1sq, 2, 11, ballot_params_scM2, ballot_params_stdev2sq}};
 static const abdlop_params_t ballot_params_quad_many_ = {{ ballot_params_ring, ballot_params_dcomp, 57, 32, 5, 1, 11, ballot_params_Bsq, 1, 2, 3, 59, 1, 15, ballot_params_scM1, ballot_params_stdev1sq, 2, 11, ballot_params_scM2, ballot_params_stdev2sq}};
 static const lnp_quad_eval_params_t ballot_params_quad_eval = {{ ballot_params_quad_eval_, ballot_params_quad_many_, 4}};
-static const lnp_tbox_params_t ballot_params = {{ ballot_params_tbox, ballot_params_quad_eval, 16, ballot_params_n, 0, 1, 57, 2, 12, ballot_params_scM3, ballot_params_stdev3sq, 2, 6, ballot_params_scM4, ballot_params_stdev4sq, ballot_params_Bz3sqr, ballot_params_Bz4, &ballot_params_l2Bsq[0], ballot_params_inv4, 32636UL }};
+static const lnp_tbox_params_t ballot_params = {{ ballot_params_tbox, ballot_params_quad_eval, 16, ballot_params_n, 0, 1, 57, 2, 12, ballot_params_scM3, ballot_params_stdev3sq, 2, 6, ballot_params_scM4, ballot_params_stdev4sq, ballot_params_Bz3sqr, ballot_params_Bz4, &ballot_params_l2Bsq[0], ballot_params_inv4, 33292UL }};
 

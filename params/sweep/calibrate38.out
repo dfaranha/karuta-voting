@@ -1,0 +1,6 @@
+BGV MLWE(2,3) CBD1 over R_q: 144.5  paper 147.2
+ABDLOP hiding MLWE(15,43): 134.9  paper 134.9
+ABDLOP hiding MLWE(15,49) (LaZer's header): 134.9
+ABDLOP binding MSIS(11,260,2^33.75): 129.9  paper 129.9
+ABDLOP binding MSIS(11,256,2^33.7517) (LaZer's header): 129.9
+Com(Y) hiding MLWE(3,7) CBD1 over R_q: 243.1  paper 243.1

@@ -3,8 +3,8 @@ name = "ballot_params"
 
 N = 1024
 d = 128
-log2q = 37
-q_fixed = 2^37 - 571
+log2q = 38
+q_fixed = 2^38 - 315
 
 Be = sqrt(N * (2 * 1^2 + 3 * 1^2))
 
@@ -18,5 +18,5 @@ l = 0
 # Same dimensions and compression as the shuffle (Table 1).
 kmlwe_fixed = 15
 kmsis_fixed = 11
-gamma_fixed = 421172
-D_fixed = 11
+gamma_fixed = 1020436
+D_fixed = 9

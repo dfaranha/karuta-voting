@@ -23,13 +23,14 @@
 #include <flint/nmod.h>
 
 #include "lazer.h"
-/* The generated parameters: params/shuffle-w2.sage, Table 1 of the paper. They
- * need the LaZer submodule's fixes (third_party/PATCHES-lazer.md) for proofs
- * without an approximate infinity-norm part; params/shuffle-w2-arp.sage adds a
- * dummy one, which also runs on unpatched LaZer. Another set (e.g. d = 64) can
- * be selected with -DSHUFFLE_PARAMS_H=... -DPARAMS=... -DDEG=... */
+/* The generated parameters: params/shuffle-w4.sage, Table 1 of the paper (W_S
+ * = 4, q = 2^38 - 315). They need the LaZer submodule's fixes
+ * (third_party/PATCHES-lazer.md) for proofs without an approximate
+ * infinity-norm part. Another set can be selected with
+ * -DSHUFFLE_PARAMS_H=... -DPARAMS=... -DDEG=... -DSHUFFLE_W=...; the other
+ * files in params/ were generated for the previous draft's q = 2^37 - 571. */
 #ifndef SHUFFLE_PARAMS_H
-#include "../params/shuffle-w2.h"
+#include "../params/shuffle-w4.h"
 #else
 #include SHUFFLE_PARAMS_H
 #endif
@@ -45,7 +46,7 @@
 /*============================================================================*/
 
 #ifndef PARAMS
-#define PARAMS 	shuffle_w2_params
+#define PARAMS 	shuffle_w4_params
 #endif
 /* Degree of the proof ring and the number of its elements per element of R_q. */
 /* Number of linear equations per proof; SHUFFLE_NEQ=0 drops them (debug). */

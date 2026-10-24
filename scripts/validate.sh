@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cross-validation against the independent MP-SPDZ implementation (baseline/):
-# validate.sh [tau = 2]. On a fresh election in build/validate:
+# validate.sh [tau = 4, a multiple of W_S = 4]. On a fresh election in build/validate:
 #   1. the trustees decrypt on the robust backend; the single-program
 #      baseline's plaintexts must equal their tally and the votes, and its
 #      proofs must hold (t = Com(M z - c nu; r));
@@ -11,7 +11,7 @@
 # 15200 (baselines), outside the WAN emulation's 14000-14015.
 set -eo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-tau=${1:-2}
+tau=${1:-4}
 dir=$root/build/validate
 mkdir -p "$dir"
 cd "$root"

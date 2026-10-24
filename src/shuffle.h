@@ -1,7 +1,7 @@
 /**
  * @file
  *
- * The proof of shuffle Pi_Shuffle of Section 5 (Figure 3), with W = 2
+ * The proof of shuffle Pi_Shuffle of Section 5 (Figure 3), with W = 4
  * messages per ABDLOP commitment and LNP proof.
  *
  * A mix server re-encrypts and permutes tau BGV ciphertexts and proves the
@@ -37,7 +37,7 @@
 
 /* Messages per commitment and proof. */
 #ifndef SHUFFLE_W
-#define SHUFFLE_W 	2
+#define SHUFFLE_W 	4
 #endif
 
 /* Opaque: the LaZer commitments and proofs of a shuffle. */
