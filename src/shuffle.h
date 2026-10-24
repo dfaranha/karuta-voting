@@ -32,6 +32,9 @@
 #ifndef SHUFFLE_H
 #define SHUFFLE_H
 
+#include <stdio.h>
+#include <stdint.h>
+
 #include "params.h"
 #include "bgv.h"
 
@@ -63,12 +66,23 @@ int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 int shuffle_verify(const bgv_ct_t *out, const shuffle_proof_t *pf,
 		const bgv_ct_t *in, int tau, const bgv_pk_t *pk);
 
+/* The proof on file (io_create_words / io_open_words with
+ * shuffle_proof_words(tau) words). shuffle_proof_read fills a proof from
+ * shuffle_proof_new(tau), the verifier's tau, and rejects coefficients out
+ * of range. Return 1 on success. */
+uint64_t shuffle_proof_words(int tau);
+int shuffle_proof_write(FILE *f, const shuffle_proof_t *pf);
+int shuffle_proof_read(FILE *f, shuffle_proof_t *pf);
+
 /* For tests: replace v_j (1 <= j < tau) by a random element. */
 void shuffle_proof_tamper_v(shuffle_proof_t *pf, int j);
 
 /* For tests: add 1 to the first coefficient of z_1 in the LNP proof of
  * batch b. */
 void shuffle_proof_tamper_z1(shuffle_proof_t *pf, int b);
+
+/* For tests: claim nb LNP batches (at most the number allocated). */
+void shuffle_proof_tamper_nb(shuffle_proof_t *pf, int nb);
 
 /* Size in bytes of the published proof, by component, using the encodings
  * of the paper: v_j and t_B at ceil(log2 q) bits per coefficient, t_A1 at

@@ -2,10 +2,14 @@
 # An election end to end on localhost (Phase 4): e2e.sh [tau = 16] [dir].
 #   1. 4 trustees generate the key (MPC): pk.bin, share-P<i>.bin;
 #   2. tau voters cast ballots with Pi_Ballot proofs, and XI1 = 4 mix servers
-#      shuffle with Pi_Shuffle proofs, each verified (build/e2e cast);
-#   3. the trustees decrypt the mixed batch with Pi*_ModConv and prove each
-#      plaintext with Pi_TShort (MPC): tally-P<i>.bin;
-#   4. every trustee's plaintexts must be exactly the votes cast.
+#      shuffle with Pi_Shuffle proofs, each verified (build/e2e cast); the
+#      ciphertexts and proofs are published as files (the bulletin board);
+#   3. the board is verified again from the files alone (build/e2e verify),
+#      as every trustee must before decrypting;
+#   4. the trustees decrypt the mixed batch with Pi*_ModConv and prove each
+#      plaintext with Pi_TShort (MPC): tally-P<i>.bin and dproofs-P<i>.bin;
+#   5. every trustee's decryption proofs must verify, and its plaintexts must
+#      be exactly the votes cast.
 # Everything is single-threaded per process; the trustees are 4 processes.
 # KARUTA_MPC and KARUTA_CHEAT apply to the trustees as in run-trustees.sh.
 set -e
@@ -29,6 +33,9 @@ t1=$(now)
 echo "== voting and mixing (tau = $tau)"
 "$root/build/e2e" cast "$dir" "$tau"
 t2=$(now)
+echo "== verification of the board"
+"$root/build/e2e" verify "$dir" "$tau"
+t2v=$(now)
 echo "== decryption (trustees)"
 trustees 4 "$tau" "${KARUTA_PORT:-14000}" decrypt "$dir"
 t3=$(now)
@@ -41,8 +48,8 @@ rc=0
 for p in 0 1 2 3; do
     [ $p = $stop ] && continue
     printf "trustee %d: " $p
-    "$root/build/e2e" check "$dir" tally-P$p.bin || rc=1
+    "$root/build/e2e" check "$dir" tally-P$p.bin dproofs-P$p.bin || rc=1
 done
-awk -v a=$t0 -v b=$t1 -v c=$t2 -v d=$t3 -v n=$tau 'BEGIN {
-    printf "wall clock: key generation %.1f s, voting and mixing %.1f s, decryption %.1f s (%.1f s per ballot)\n", b - a, c - b, d - c, (d - c) / n }'
+awk -v a=$t0 -v b=$t1 -v c=$t2 -v v=$t2v -v d=$t3 -v n=$tau 'BEGIN {
+    printf "wall clock: key generation %.1f s, voting and mixing %.1f s, verification of the board %.1f s, decryption %.1f s (%.1f s per ballot)\n", b - a, c - b, v - c, d - v, (d - v) / n }'
 exit $rc

@@ -10,12 +10,23 @@
  *       Pi_Ballot proof, which the bulletin board verifies; then XI1 mix
  *       servers in turn shuffle the batch with a Pi_Shuffle proof, each
  *       verified before the next server runs. Reads <dir>/pk.bin; writes
- *       <dir>/ballots.bin, <dir>/mixed.bin and, as a test oracle only,
- *       <dir>/votes.bin (the votes in the order cast).
+ *       the bulletin board: <dir>/ballots.bin and ballot-proofs.bin, then
+ *       per server s = 1 .. XI1 its output mix-<s>.bin and proof
+ *       shuffle-<s>.bin, and mixed.bin (the last output, for the trustees);
+ *       and, as a test oracle only, <dir>/votes.bin (the votes in the order
+ *       cast).
  *
- *   e2e check <dir> [tally file = tally.bin]
- *       Compares a trustee's plaintexts (<dir>/<tally file>) with the votes
- *       as multisets, and prints the tally.
+ *   e2e verify <dir> <tau>
+ *       Verifies the bulletin board from the files alone, as anyone (and
+ *       every trustee, before decrypting) would: every ballot proof, every
+ *       shuffle proof in the chain from ballots.bin, and that mixed.bin is
+ *       the last server's output.
+ *
+ *   e2e check <dir> [tally file = tally.bin] [decryption proofs]
+ *       Verifies a trustee's decryption proofs (Pi_TShort, per batch of W_D,
+ *       against mixed.bin and the plaintexts), if given; then compares its
+ *       plaintexts (<dir>/<tally file>) with the votes as multisets, and
+ *       prints the tally.
  *
  * Single-threaded; the LaZer proofs run on one thread with a large stack.
  */
@@ -30,10 +41,11 @@
 #include "bgv.h"
 #include "ballot.h"
 #include "shuffle.h"
+#include "tshort.h"
 #include "io.h"
 #include "fastrandombytes.h"
 
-static const char *dir, *tally_name = "tally.bin";
+static const char *dir, *tally_name = "tally.bin", *dproof_name = NULL;
 static int tau, ncand = 8, status = 0;
 
 static double now(void) {
@@ -53,6 +65,7 @@ static void *cast(void *arg) {
 	nmod_poly_struct *votes;
 	bgv_ct_t *ballots, *out;
 	double t_bp = 0, t_bv = 0, t_sp = 0, t_sv = 0, t0;
+	char name[64];
 	int ok = 1;
 
 	ballot_setup();
@@ -69,8 +82,12 @@ static void *cast(void *arg) {
 	ballots = malloc(sizeof(bgv_ct_t) * tau);
 	out = malloc(sizeof(bgv_ct_t) * tau);
 
-	/* voters: a candidate each, encrypted and proven; the board verifies */
+	/* voters: a candidate each, encrypted and proven; the board verifies
+	 * and publishes */
 	ballot_proof_t *bp = ballot_proof_new();
+	path(p, sizeof(p), "ballot-proofs.bin");
+	FILE *fb = io_create_words(p, (uint64_t) tau * ballot_proof_words());
+	ok &= fb != NULL;
 	for (int k = 0; k < tau; k++) {
 		unsigned char r;
 		ring_init(&votes[k]);
@@ -86,7 +103,9 @@ static void *cast(void *arg) {
 		t0 = now();
 		ok &= ballot_verify(bp, &ballots[k], &pk);
 		t_bv += now() - t0;
+		ok = ok && fb && ballot_proof_write(fb, bp);
 	}
+	ok &= io_close_words(fb, ok);
 	ballot_proof_free(bp);
 	printf("voters: %d ballots, %s; per ballot: encrypt and prove %.3f s, "
 			"verify %.3f s; ciphertext %zu bytes, proof %zu bytes\n", tau,
@@ -111,6 +130,14 @@ static void *cast(void *arg) {
 		t_sp += tp;
 		t_sv += tv;
 		shuffle_proof_size(&sz, pf);
+		/* the board publishes the output and the proof */
+		snprintf(name, sizeof(name), "mix-%d.bin", s + 1);
+		path(p, sizeof(p), name);
+		ok &= io_write_cts(p, out, tau);
+		snprintf(name, sizeof(name), "shuffle-%d.bin", s + 1);
+		path(p, sizeof(p), name);
+		FILE *fs = io_create_words(p, shuffle_proof_words(tau));
+		ok &= io_close_words(fs, fs && shuffle_proof_write(fs, pf));
 		printf("mix server %d: shuffle and prove %.2f s, verify %.2f s, %s; "
 				"proof %zu bytes (%.0f per ballot)\n", s + 1, tp, tv,
 				v ? "verifies" : "PROOF REJECTED", sz.total,
@@ -140,6 +167,122 @@ static void *cast(void *arg) {
 	return NULL;
 }
 
+/* The bulletin board, from the files alone. */
+static void *verify(void *arg) {
+	char p[4096], name[64];
+	bgv_pk_t pk;
+	bgv_ct_t *in = NULL, *out = NULL, *mixed = NULL;
+	int nin = 0, nout = 0, nmixed = 0, ok, nbad = 0;
+	double t0 = now();
+
+	ballot_setup();
+	shuffle_setup();
+	bgv_pk_init(&pk);
+	path(p, sizeof(p), "pk.bin");
+	ok = io_read_pk(p, &pk);
+	path(p, sizeof(p), "ballots.bin");
+	ok = ok && io_read_cts(p, &in, &nin) && nin == tau;
+	if (!ok) {
+		fprintf(stderr, "e2e: cannot read pk.bin, or %d ballots from ballots.bin\n", tau);
+	}
+
+	/* every ballot proof */
+	if (ok) {
+		ballot_proof_t *bp = ballot_proof_new();
+		path(p, sizeof(p), "ballot-proofs.bin");
+		FILE *f = io_open_words(p, (uint64_t) tau * ballot_proof_words());
+		ok = f != NULL;
+		for (int k = 0; k < tau && ok; k++) {
+			ok = ballot_proof_read(f, bp);
+			if (ok && !ballot_verify(bp, &in[k], &pk)) nbad++;
+		}
+		ok = io_close_words(f, ok);
+		ballot_proof_free(bp);
+		printf("board: %d ballot proofs %s\n", tau, !ok ? "MISSING OR MALFORMED"
+				: nbad ? "WITH FAILURES" : "verify");
+		ok = ok && !nbad;
+	}
+
+	/* the chain of shuffles */
+	for (int s = 0; s < XI1 && ok; s++) {
+		snprintf(name, sizeof(name), "mix-%d.bin", s + 1);
+		path(p, sizeof(p), name);
+		ok = io_read_cts(p, &out, &nout) && nout == tau;
+		shuffle_proof_t *pf = shuffle_proof_new(tau);
+		snprintf(name, sizeof(name), "shuffle-%d.bin", s + 1);
+		path(p, sizeof(p), name);
+		FILE *f = ok ? io_open_words(p, shuffle_proof_words(tau)) : NULL;
+		const int rd = io_close_words(f, f && shuffle_proof_read(f, pf));
+		const int v = ok && rd && shuffle_verify(out, pf, in, tau, &pk);
+		printf("board: mix server %d: %s\n", s + 1, !ok || !rd
+				? "OUTPUT OR PROOF MISSING OR MALFORMED" : v ? "shuffle proof verifies"
+				: "SHUFFLE PROOF REJECTED");
+		ok = v;
+		shuffle_proof_free(pf);
+		io_free_cts(in, nin);
+		in = out;
+		nin = nout;
+		out = NULL;
+		nout = 0;
+	}
+
+	/* the trustees' input is the last output */
+	if (ok) {
+		path(p, sizeof(p), "mixed.bin");
+		ok = io_read_cts(p, &mixed, &nmixed) && nmixed == tau;
+		for (int k = 0; k < tau && ok; k++) {
+			for (int j = 0; j < BGV_K && ok; j++) ok = nmod_poly_equal(mixed[k].c1[j], in[k].c1[j]);
+			ok = ok && nmod_poly_equal(mixed[k].c2, in[k].c2);
+		}
+		printf("board: mixed.bin %s\n", ok ? "is the last server's output"
+				: "IS NOT THE LAST SERVER'S OUTPUT");
+	}
+	printf("board: %s (%.1f s)\n", ok ? "verified" : "VERIFICATION FAILED", now() - t0);
+	if (in) io_free_cts(in, nin);
+	if (out) io_free_cts(out, nout);
+	if (mixed) io_free_cts(mixed, nmixed);
+	bgv_pk_clear(&pk);
+	status = !ok;
+	return NULL;
+}
+
+/* A trustee's decryption proofs, per batch of W_D, against mixed.bin and its
+ * plaintexts. */
+static int verify_decryption(const nmod_poly_struct *tally, int nt) {
+	char p[4096];
+	bgv_pk_t pk;
+	bgv_ct_t *cts = NULL;
+	int ncts = 0, ok, nbad = 0;
+	tshort_proof_t pf;
+
+	tshort_setup();
+	bgv_pk_init(&pk);
+	path(p, sizeof(p), "pk.bin");
+	ok = io_read_pk(p, &pk);
+	path(p, sizeof(p), "mixed.bin");
+	ok = ok && io_read_cts(p, &cts, &ncts) && ncts == nt && nt > 0;
+	uint64_t words = 0;
+	for (int k = 0; k < nt; k += TS_WD) {
+		words += tshort_proof_words(nt - k < TS_WD ? nt - k : TS_WD);
+	}
+	path(p, sizeof(p), dproof_name);
+	FILE *f = ok ? io_open_words(p, words) : NULL;
+	ok = f != NULL;
+	tshort_proof_init(&pf);
+	for (int k = 0; k < nt && ok; k += TS_WD) {
+		const int nb = nt - k < TS_WD ? nt - k : TS_WD;
+		ok = tshort_proof_read(f, &pf, nb);
+		if (ok && !tshort_verify(&pf, &pk, &cts[k], &tally[k], nb)) nbad++;
+	}
+	ok = io_close_words(f, ok);
+	tshort_proof_clear(&pf);
+	printf("decryption proofs: %s; ", !ok ? "MISSING OR MALFORMED"
+			: nbad ? "SOME REJECTED" : "all verify");
+	if (cts) io_free_cts(cts, ncts);
+	bgv_pk_clear(&pk);
+	return ok && !nbad;
+}
+
 static int cmp_poly(const void *a, const void *b) {
 	const nmod_poly_struct *x = a, *y = b;
 	for (slong i = 0; i < RING_N; i++) {
@@ -165,6 +308,7 @@ static int check(void) {
 				"counts differ\n");
 		return 1;
 	}
+	const int dok = dproof_name == NULL || verify_decryption(tally, nt);
 	qsort(votes, nv, sizeof(nmod_poly_struct), cmp_poly);
 	qsort(tally, nt, sizeof(nmod_poly_struct), cmp_poly);
 	for (int k = 0; k < nv && ok; k++) {
@@ -184,7 +328,7 @@ static int check(void) {
 			: "THE DECRYPTED BALLOTS DIFFER FROM THE VOTES CAST");
 	io_free_polys(votes, nv);
 	io_free_polys(tally, nt);
-	return !ok;
+	return !ok || !dok;
 }
 
 int main(int argc, char *argv[]) {
@@ -203,16 +347,32 @@ int main(int argc, char *argv[]) {
 		ring_finish();
 		return status;
 	}
+	if (argc >= 4 && strcmp(argv[1], "verify") == 0) {
+		dir = argv[2];
+		tau = atoi(argv[3]);
+		if (tau <= 0 || tau % SHUFFLE_W != 0) {
+			fprintf(stderr, "e2e: tau must be a positive multiple of %d\n", SHUFFLE_W);
+			return 1;
+		}
+		ring_setup();
+		shuffle_run_big_stack(verify, NULL);
+		ring_finish();
+		return status;
+	}
 	if (argc >= 3 && strcmp(argv[1], "check") == 0) {
 		dir = argv[2];
 		if (argc >= 4) {
 			tally_name = argv[3];
+		}
+		if (argc >= 5) {
+			dproof_name = argv[4];
 		}
 		ring_setup();
 		int r = check();
 		ring_finish();
 		return r;
 	}
-	fprintf(stderr, "usage: %s cast <dir> <tau> [candidates] | check <dir> [tally file]\n", argv[0]);
+	fprintf(stderr, "usage: %s cast <dir> <tau> [candidates] | verify <dir> <tau> | "
+			"check <dir> [tally file] [decryption proofs]\n", argv[0]);
 	return 1;
 }

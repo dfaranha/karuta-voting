@@ -111,6 +111,19 @@ static void *work(void *arg) {
 			shuffle_proof_free(pf2);
 		} TEST_END;
 
+		TEST_ONCE("a proof claiming fewer batches is rejected") {
+			/* with no batch, no output would be checked at all */
+			shuffle_proof_t *pf2 = shuffle_proof_new(TAU);
+			TEST_ASSERT(shuffle_prove(out, pf2, in, TAU, &pk), end);
+			shuffle_proof_tamper_nb(pf2, 0);
+			TEST_ASSERT(!shuffle_verify(out, pf2, in, TAU, &pk), end);
+			shuffle_proof_tamper_nb(pf2, TAU / SHUFFLE_W - 1);
+			TEST_ASSERT(!shuffle_verify(out, pf2, in, TAU, &pk), end);
+			shuffle_proof_tamper_nb(pf2, TAU / SHUFFLE_W);
+			TEST_ASSERT(shuffle_verify(out, pf2, in, TAU, &pk), end);
+			shuffle_proof_free(pf2);
+		} TEST_END;
+
 		TEST_ONCE("an output re-encrypted again is rejected") {
 			/* Same plaintexts, so only the proof can tell. */
 			TEST_ASSERT(shuffle_prove(out, pf, in, TAU, &pk), end);

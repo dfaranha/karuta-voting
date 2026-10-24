@@ -892,6 +892,8 @@ static SShare uniform_pow2(MPC& mpc, int lg) {
  * from the shares of w = (s, eps, E^(0), ..., E^(nb-1)). Fills the public
  * proof; returns the number of attempts (a rejection restarts the whole
  * batch). */
+static const int TS_MAX_ATTEMPTS = 100;
+
 static int tshort_prove(MPC& mpc,
 		const std::vector<SShare>& w, const bgv_pk_t *pk, const bgv_ct_t *cts,
 		const nmod_poly_struct *xps, int nb, tshort_proof_t *pf, Masks& masks,
@@ -921,6 +923,16 @@ static int tshort_prove(MPC& mpc,
 	}
 	int attempt;
 	for (attempt = 1;; attempt++) {
+		/* an honest batch is accepted with probability 1 / M_rej >= 0.34 per
+		 * attempt, so 100 rejections in a row (probability < 2^-60) mean a
+		 * witness out of bounds, i.e. a ciphertext with too much noise: stop
+		 * rather than loop forever. (Such ciphertexts must not get here at
+		 * all, since the fast path of CheckBound assumes the bound: the
+		 * ballot and shuffle proofs are checked before decrypting.) */
+		if (attempt > TS_MAX_ATTEMPTS) {
+			throw std::runtime_error("Pi_TShort: no attempt accepted, the "
+					"ciphertexts' noise exceeds B_Dec");
+		}
 		/* masks y (uniform on powers of two) and r (CBD_1), from bits */
 		auto tb = Clock::now();
 		std::vector<SShare> y(NW), r((size_t) TS_M0 * RING_N);
@@ -1320,6 +1332,10 @@ int main(int argc, char *argv[]) {
 	prg_setseed(&prg, seedm);
 
 	int ok = 1, attempts = 0, ts_attempts = 0, vok = 1, vbad = 0;
+	/* KARUTA_COLLUDE=1: on the first batch, also check that colluding trustees
+	 * cannot prove a plaintext outside R_p (an extra Pi_TShort, so off in
+	 * benchmarks) */
+	const bool collude = getenv("KARUTA_COLLUDE") && !strcmp(getenv("KARUTA_COLLUDE"), "1");
 	size_t pos = 0, mpos = 0;
 	double t_online = 0, t_tshort = 0, t_masks = 0;
 	/* the strict split per ciphertext: input-independent work (comparison
@@ -1341,6 +1357,16 @@ int main(int argc, char *argv[]) {
 	const double mrej = tshort_mrej(TS_WD);	/* expected attempts per full batch */
 	double t_ahead = 0;
 	int spills = 0, nbatches = 0;
+	/* the decryption proofs, published next to the plaintexts */
+	FILE *fdp = NULL;
+	int dpok = 1;
+	if (decrypt) {
+		uint64_t words = 0;
+		for (int k = 0; k < NCT; k += TS_WD) words += tshort_proof_words(std::min(TS_WD, NCT - k));
+		const std::string df = dir + "/dproofs-P" + std::to_string(me) + ".bin";
+		fdp = io_create_words(df.c_str(), words);
+		dpok = fdp != NULL;
+	}
 	size_t tshort_tri = 0, tshort_bits = 0;
 	Masks masks;
 	/* the current batch of up to W_D ciphertexts: ciphertexts, plaintexts and
@@ -1440,6 +1466,33 @@ int main(int argc, char *argv[]) {
 		t_prep += dprep;
 		spills += dprep > 0;
 		vok &= tshort_verify(&pf, &pk, bct, bxp, nb);
+		if (fdp) dpok = dpok && tshort_proof_write(fdp, &pf);
+		if (collude && nbatches == 0) {
+			/* all trustees collude: publish x_p + p e_0 for the first
+			 * ciphertext and prove it honestly with witness E - e_0, which
+			 * satisfies the relation; only the range of x_p rejects it */
+			std::vector<SShare> wc(w);
+			nmod_poly_struct cx[TS_WD];
+			nmod_poly_t Ep;
+			ring_init(Ep);
+			shares_to_poly(Ep, wc, (size_t) TS_LK * RING_N);
+			nmod_poly_set_coeff_ui(Ep, 0, nmod_sub(nmod_poly_get_coeff_ui(Ep, 0), 1,
+					ring_mod()));
+			poly_to_shares(wc, (size_t) TS_LK * RING_N, Ep);
+			ring_clear(Ep);
+			for (int b = 0; b < nb; b++) {
+				ring_init(&cx[b]);
+				nmod_poly_set(&cx[b], &bxp[b]);
+			}
+			nmod_poly_set_coeff_ui(&cx[0], 0, nmod_add(nmod_poly_get_coeff_ui(&cx[0], 0),
+					BGV_P, ring_mod()));
+			tshort_proof_t pc;
+			tshort_proof_init(&pc);
+			tshort_prove(mpc, wc, &pk, bct, cx, nb, &pc, masks, mpos, t_masks);
+			vbad |= tshort_verify(&pc, &pk, bct, cx, nb);
+			tshort_proof_clear(&pc);
+			for (int b = 0; b < nb; b++) ring_clear(&cx[b]);
+		}
 		/* a wrong plaintext must not verify with the same proof */
 		nmod_poly_set_coeff_ui(&bxp[nb - 1], 0, ring_from_signed(
 				ring_centre(nmod_poly_get_coeff_ui(&bxp[nb - 1], 0)) == 1 ? 0 : 1));
@@ -1459,7 +1512,12 @@ int main(int argc, char *argv[]) {
 		ring_clear(&bxp[b]);
 	}
 	mpc.check();
-	if (decrypt) {
+	if (decrypt) dpok = io_close_words(fdp, dpok);
+	if (decrypt && !(vok && !vbad && dpok)) {
+		fprintf(stderr, "a decryption proof failed or was not written: no "
+				"tally written\n");
+		ok = 0;
+	} else if (decrypt) {
 		/* every trustee writes the plaintexts, in the mixed order */
 		const std::string tf = dir + "/tally-P" + std::to_string(me) + ".bin";
 		ok = io_write_polys(tf.c_str(), tally.data(), NCT);

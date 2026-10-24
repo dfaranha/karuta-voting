@@ -19,11 +19,12 @@ Code from the other repositories in `~/projects/mixnets` is copied here and adap
 | `src/mpc/trustee.cpp` | the trustees' MPC (§6) modulo q: distributed key generation, conversion pairs (Appendix E), Π*ModConv (Figure 5), CheckBound and the batched Π_TShort (Figure 6) |
 | `src/mpc/mpc.hpp` | the interface the trustees use (open, multiply, random bits) and the security-with-abort backend: MP-SPDZ's malicious honest-majority Shamir, as a library (`KARUTA_MPC=abort`) |
 | `src/mpc/robust.hpp` | the default backend, with guaranteed output delivery for 4 trustees and t = 1 (see "Guaranteed output delivery"). It uses MP-SPDZ's TLS networking and field type, not its protocols |
-| `src/e2e.c`, `src/io.{h,c}` | the public side of an election (voters with Π_Ballot, 4 mix servers with Π_Shuffle, each proof verified) and the tally check; the files exchanged between stages |
+| `src/e2e.c`, `src/io.{h,c}` | the public side of an election (voters with Π_Ballot, 4 mix servers with Π_Shuffle, each proof verified), the verification of the board from its files, and the check of the trustees' plaintexts and decryption proofs; the files exchanged between stages, proofs included |
 | `src/lnp_iso.h` | helpers shared by the LNP proofs: R_q → R_q′ components and 8 × 8 blocks, transcript hashing |
 | `src/test_core.c`, `src/test_shuffle.c`, `src/test_ballot.c` | tests and benchmarks |
 | `src/{test,bench,cpucycles,randombytes,fastrandombytes,sha224-256}.c` | support code, copied unchanged from lattice-voting-ctrsa21 |
-| `scripts/e2e.sh` | an election end to end on localhost: trustees' key generation, voting and mixing, trustees' decryption, check |
+| `scripts/e2e.sh` | an election end to end on localhost: trustees' key generation, voting and mixing, verification of the board, trustees' decryption, check |
+| `scripts/test-board.sh` | the public checks against a tampered board or decryption |
 | `scripts/run-trustees.sh` | runs the trustees on localhost over TLS (certificates via MP-SPDZ's `setup-ssl.sh`) |
 | `scripts/test-god.sh` | runs the trustees with one party deviating in each of fifteen ways (`KARUTA_CHEAT`) and checks every run still succeeds |
 | `scripts/paper-bench.sh`, `scripts/netem.sh` | the measurements behind the paper's numbers, and the WAN emulation they use (netem on the trustees' ports, as root) |
@@ -43,7 +44,7 @@ Code from the other repositories in `~/projects/mixnets` is copied here and adap
 git submodule update --init       # LaZer, MP-SPDZ, lattice-estimator (not recursive)
 git -C third_party/MP-SPDZ submodule update --init deps/SimpleOT deps/SimplestOT_C deps/simde deps/sse2neon deps/secure-join
 make            # needs FLINT, GMP, MPFR, libsodium, OpenSSL, Boost, cmake and unzip (HEXL is built once, a few minutes)
-make test       # the three test binaries, the CheckBound self-test, decryption on each MPC backend, a tau = 4 election
+make test       # the three test binaries, the CheckBound self-test, decryption on each MPC backend, a tau = 4 election, tampered boards
 make test-god   # the robust backend with one trustee deviating in each of fifteen ways
 make e2e TAU=16 # an election end to end (scripts/e2e.sh); tau must be a multiple of W_S = 4
 make validate   # both MP-SPDZ baselines against the trustees, on a fresh tau = 4 election
@@ -54,7 +55,7 @@ To regenerate a parameter header: `cd params && sage lnp-tbox-codegen.sage shuff
 
 ## Status (2026-10-24)
 
-Everything below passes on the current design: `make test` (28 checks), the 15 GOD fault tests, `make validate`, and elections at τ = 4, 8 and 64 whose decrypted ballots are exactly the votes cast.
+Everything below passes on the current design: `make test` (29 checks, a collusion test of Π_TShort and 13 tampered boards), the 15 GOD fault tests, `make validate`, and elections at τ = 4, 8 and 64 whose decrypted ballots are exactly the votes cast.
 
 | Part | State |
 |---|---|
@@ -111,9 +112,12 @@ On an Intel i7-10510U laptop, every process single-threaded, the 4 trustees as 4
 `scripts/e2e.sh τ` runs an election on localhost, every process single-threaded:
 1. **Key generation:** the 4 trustees generate the key (MPC). `pk.bin` is published; each trustee keeps `share-P<i>.bin`, which a deployment would encrypt at rest.
 2. **Voting:** each of τ voters picks one of 8 candidates, j, and casts Enc(pk, X^j) with a Π_Ballot proof; the bulletin board verifies it.
-3. **Mixing:** 4 mix servers shuffle in turn, each Π_Shuffle proof verified before the next server runs (`build/e2e cast`).
-4. **Decryption:** the trustees decrypt the mixed list with Π*ModConv, and prove the plaintexts with one Π_TShort proof per batch of 4, verified.
-5. **Check:** every trustee's plaintexts must be exactly the votes cast, as multisets (`build/e2e check`; `votes.bin` is a test oracle only).
+3. **Mixing:** 4 mix servers shuffle in turn, each Π_Shuffle proof verified before the next server runs (`build/e2e cast`). The board is published as files: `ballots.bin` and `ballot-proofs.bin`, then per server s its output `mix-<s>.bin` and proof `shuffle-<s>.bin`; `mixed.bin` is the last output.
+4. **Verification of the board:** every proof is checked again from the files alone, and `mixed.bin` must be the last server's output (`build/e2e verify`), as every trustee must before decrypting: the trustees' MPC assumes well-formed ciphertexts, with noise below B_Dec.
+5. **Decryption:** the trustees decrypt `mixed.bin` with Π*ModConv, and prove the plaintexts with one Π_TShort proof per batch of 4, verified; each writes `tally-P<i>.bin` and its proofs `dproofs-P<i>.bin`, and writes no tally if a proof fails.
+6. **Check:** every trustee's decryption proofs must verify against `mixed.bin`, and its plaintexts must be exactly the votes cast, as multisets (`build/e2e check`; `votes.bin` is a test oracle only).
+
+`scripts/test-board.sh` (part of `make test`) tampers with copies of the files, one at a time (the ballots given to the trustees in cast order, a mix output, a proof changed, truncated or missing, a plaintext), and checks that `e2e verify` or `e2e check` rejects each.
 
 | τ = 64, localhost | |
 |---|---|
@@ -207,6 +211,8 @@ The 206.5 KB per ballot (14.6 + 4 × 46.1 + 7.4) is Table 2's total exactly. For
 
 - **Table 1 reproduces.** LaZer's generator gives Table 1's LNP parameters and sizes for the shuffle and the ballot at the published values, and the lattice-estimator gives its hiding and binding figures exactly (see "Parameters and sizes").
 - **B_Dec.** §7 gives B_Dec = 68,735, but p·B_E + ⌊p/2⌋ = 3·22,901 + 1 = 68,704 with the paper's own B_E = 22,901. `test_core` checks the latter.
+- **Π_TShort's verifier must check x_p ∈ R_p.** The relation fixes x_p only modulo p, so colluding trustees could publish x_p + p·δ, proven with E − δ, and turn a 1 into a 4 or a −2, dropping that vote. `tshort_verify` now checks ‖x_p‖∞ ≤ ⌊p/2⌋; a test in which all trustees collude this way (`KARUTA_COLLUDE=1`, in `make test`) verified before the fix and is rejected now.
+- **The trustees must verify the board before decrypting.** Π*ModConv and Π_TShort hide the key only for ciphertexts whose noise is below B_Dec, which the decryption itself does not check.
 - **Appendix E's bits per attempt.** The text says 2^16.7 shared bits per attempt. One attempt on a batch of 4 consumes 2^19.07 (2^17.07 per ballot): y_K 77,824, y_C 139,264, r 20,480 and the comparison masks 311,296. Per election of 2^12 ballots that is 2^30.60, which matches §7's 2^30.6 (without the conversion pairs).
 
 ### LaZer
@@ -252,9 +258,9 @@ MP-SPDZ has nothing robust to patch: its malicious Shamir aborts on any inconsis
 - **Random sharings by PRSS** (Cramer–Damgård–Ishai), with no communication: one key per set of 3 trustees. At setup, a set whose members disagree on its key is dropped by every honest party; only the corrupt party can cause that, and the all-honest set is always kept.
 - **Products by resharing.** All four parties reshare their degree-2 points a_i·b_i, which satisfy a parity check Σ μ_i d_i = 0; a random combination of it is opened per batch. If it fails, the batch's throwaway inputs are opened and the cheater identified. Dealings derive one share from a pairwise key, so a dealing sends two elements.
 - **Fast regions** (CheckBound, mask and pair generation): products are reshared without a per-product check, and the region is checked once at its end, folded into its broadcast. A failed region is recomputed with Beaver triples, and fast regions then stay off until the cheater is eliminated, which bounds the worst case at the Beaver cost.
-- **Dealings are checked** in batches against a joint coin, with complaints over a 2-round broadcast built from point-to-point channels (OM(1)). Every complaint is a dispute between dealer and complainer; a disputed dealer is kept out of recombination, and a party in two disputes is eliminated.
+- **Dealings are checked** in batches against a joint coin, opened after a barrier round so that no honest party reveals its coin share before every honest party has received every dealing (otherwise the corrupt party could learn the coin from a party one round ahead and adapt a dealing it still owes another), with complaints over a 2-round broadcast built from point-to-point channels (OM(1)). Every complaint is a dispute between dealer and complainer; a disputed dealer is kept out of recombination, and a party in two disputes is eliminated.
 - **Elimination.** An identified party is eliminated at every honest party alike, cut off, and ignored from then on; with t = 1 the checks are then skipped. Eliminations made during key generation carry over to decryption (`eliminated-P<i>.txt`).
-- **Omissions.** Every round has a deadline (`KARUTA_TIMEOUT`, default 60 s, patch M2), and so does connection setup (`KARUTA_SETUP_TIMEOUT`, default 60 s, patch M3). A peer that misses one is silent from then on and is eliminated at the next coin. This is the synchronous model: the deadline must exceed any honest party's delay.
+- **Omissions.** Every round has a deadline (`KARUTA_TIMEOUT`, default 60 s, patch M2), and so does connection setup (`KARUTA_SETUP_TIMEOUT`, default 60 s, patch M3). A peer that misses one is silent from then on and is eliminated at the next dealing check, whose broadcast it misses. This is the synchronous model: the deadline must exceed any honest party's delay.
 - **Messages** carry field elements at 38 bits. Sockets use fixed 4 MB buffers (patch M4, `KARUTA_SOCKBUF`): with the kernel's autotuning, TLS with `TCP_NODELAY` moved only 64–250 KB per round trip under WAN latency.
 
 `scripts/test-god.sh [party]` (or `make test-god`) runs one ballot with that party, 2 by default, deviating in each way. Each run must end with correct plaintexts, verifying proofs and every other process exiting 0. With a 3 s round deadline and a 5 s setup deadline, all fifteen pass.
@@ -271,8 +277,8 @@ MP-SPDZ has nothing robust to patch: its malicious Shamir aborts on any inconsis
 | `fastonly`: wrong products only in fast regions | one region recomputed, then Beaver triples, correct output |
 | `bcast`: a different broadcast message to one party | the relays outvote it |
 | `prss`: inconsistent PRSS keys or key hashes | the 3 sets containing it are dropped |
-| `crash@3`, `crash@300`, `silent@3`, `silent@300` | silent from then on, and eliminated at the next coin, if any |
-| `absent`: never starts | silent from the setup deadline; eliminated at the first coin |
+| `crash@3`, `crash@300`, `silent@3`, `silent@300` | silent from then on, and eliminated at the next dealing check, if any |
+| `absent`: never starts | silent from the setup deadline; eliminated at the first dealing check |
 
 **Not covered.** A trustee that connects but then stalls its TLS handshake delays the others by up to the 300 s socket timeout before it counts as absent. The decoder and broadcast are written for t = 1 (n ≥ 4); a larger t would need Berlekamp–Welch and a longer broadcast.
 

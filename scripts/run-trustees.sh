@@ -16,7 +16,7 @@ absent=-1
 [[ "${KARUTA_CHEAT:-}" =~ ^([0-9]+):absent$ ]] && absent=${BASH_REMATCH[1]}
 for ((p = 0; p < n; p++)); do
     [ $p = $absent ] && { pids+=(0); : > out$p.txt; continue; }
-    "$root/build/trustee" $p $n $port $nct $extra $edir > out$p.txt 2>&1 & pids+=($!)
+    "$root/build/trustee" "$p" "$n" "$port" "$nct" ${extra:+"$extra"} ${edir:+"$edir"} > out$p.txt 2>&1 & pids+=($!)
 done
 # a party that crashes or goes silent (KARUTA_CHEAT=<party>:crash@.. or
 # silent@..) is not waited for: the others must finish without it. Only the

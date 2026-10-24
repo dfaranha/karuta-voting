@@ -11,6 +11,7 @@
 #include "ring.h"
 #include "sha.h"
 #include "fastrandombytes.h"
+#include "io.h"
 
 /* Commitment key: A1 = [1 a] (1 x m0), A2 = [0 I_(n_Y) A2'] (n_Y x m0). */
 static nmod_poly_t key_a[TS_M0 - 1];
@@ -213,6 +214,11 @@ static int recompute_t(nmod_poly_t u[1 + TS_ROWS], const tshort_proof_t *pf,
 	for (int i = 0; i < TS_M0 && ok; i++) {
 		ok = ring_norm_inf(pf->r[i]) <= 1;
 	}
+	/* the relation fixes x_p only mod p: x_p + p d with E - d also satisfies
+	 * it, so x_p must be in R_p */
+	for (int b = 0; b < nb && ok; b++) {
+		ok = ring_norm_inf(&xps[b]) <= BGV_P / 2;
+	}
 	if (!ok) {
 		return 0;
 	}
@@ -278,6 +284,49 @@ int tshort_check_with_t(const tshort_proof_t *pf, const bgv_pk_t *pk,
 	ok = recompute_t(u, pf, pk, cts, xps, nb);
 	for (int i = 0; i <= TS_ROWS && ok; i++) ok = nmod_poly_equal(u[i], t[i]);
 	for (int i = 0; i <= TS_ROWS; i++) ring_clear(u[i]);
+	return ok;
+}
+
+/* On file: c, z (TS_LK + nb), r (TS_M0), N coefficients each, in [0, q). */
+uint64_t tshort_proof_words(int nb) {
+	return (uint64_t) (1 + TS_LK + nb + TS_M0) * RING_N;
+}
+
+static int put_ring(FILE *f, const nmod_poly_t a) {
+	int64_t buf[RING_N];
+	for (slong i = 0; i < RING_N; i++) {
+		buf[i] = (int64_t) nmod_poly_get_coeff_ui(a, i);
+	}
+	return io_put_words(f, buf, RING_N);
+}
+
+static int get_ring(FILE *f, nmod_poly_t a) {
+	int64_t buf[RING_N];
+	if (!io_get_words(f, buf, RING_N)) {
+		return 0;
+	}
+	nmod_poly_zero(a);
+	for (slong i = 0; i < RING_N; i++) {
+		if (buf[i] < 0 || (uint64_t) buf[i] >= RING_Q) {
+			return 0;
+		}
+		nmod_poly_set_coeff_ui(a, i, (ulong) buf[i]);
+	}
+	return 1;
+}
+
+int tshort_proof_write(FILE *f, const tshort_proof_t *pf) {
+	int ok = put_ring(f, pf->c);
+	for (int i = 0; i < TS_LK + pf->nb && ok; i++) ok = put_ring(f, pf->z[i]);
+	for (int i = 0; i < TS_M0 && ok; i++) ok = put_ring(f, pf->r[i]);
+	return ok;
+}
+
+int tshort_proof_read(FILE *f, tshort_proof_t *pf, int nb) {
+	int ok = nb >= 1 && nb <= TS_WD && get_ring(f, pf->c);
+	pf->nb = nb;
+	for (int i = 0; i < TS_LK + nb && ok; i++) ok = get_ring(f, pf->z[i]);
+	for (int i = 0; i < TS_M0 && ok; i++) ok = get_ring(f, pf->r[i]);
 	return ok;
 }
 

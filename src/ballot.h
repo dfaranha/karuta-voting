@@ -12,6 +12,9 @@
 #ifndef BALLOT_H
 #define BALLOT_H
 
+#include <stdio.h>
+#include <stdint.h>
+
 #include "params.h"
 #include "bgv.h"
 
@@ -32,6 +35,13 @@ int ballot_prove(ballot_proof_t *pf, const bgv_ct_t *c, const bgv_pk_t *pk,
 /* Verify a ballot proof for c under pk. Returns 1 iff it verifies. (Not
  * const: LaZer's verifier normalises the proof's vectors in place.) */
 int ballot_verify(ballot_proof_t *pf, const bgv_ct_t *c, const bgv_pk_t *pk);
+
+/* The proof on file (io_create_words / io_open_words with
+ * ballot_proof_words() words per proof); ballot_proof_read rejects
+ * coefficients out of range. Return 1 on success. */
+uint64_t ballot_proof_words(void);
+int ballot_proof_write(FILE *f, ballot_proof_t *pf);
+int ballot_proof_read(FILE *f, ballot_proof_t *pf);
 
 /* For tests: prove from an explicit split m = mp - mn, with no check that mp
  * and mn are binary or disjoint, so a false statement can be attempted. */

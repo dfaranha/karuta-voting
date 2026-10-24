@@ -31,6 +31,7 @@
 #include "ballot.h"
 #include "lnp_iso.h"
 #include "randombytes.h"
+#include "io.h"
 
 #define PARAMS 	ballot_params
 /* s1 slots, in proof-ring elements */
@@ -324,6 +325,63 @@ int ballot_verify(ballot_proof_t *pf, const bgv_ct_t *c,
 void ballot_proof_tamper(ballot_proof_t *pf) {
 	int_ptr x = poly_get_coeff(polyvec_get_elem(pf->z1, 0), 0);
 	int_set_i64(x, int_get_i64(x) + 1);
+}
+
+/* The proof as words: every element of tA1, tB, h, z1, z21, hint, z3, z4,
+ * then c, DEG coefficients each, centred mod q. */
+static void ballot_parts(ballot_proof_t *pf, polyvec_ptr v[8]) {
+	v[0] = pf->tA1; v[1] = pf->tB; v[2] = pf->h; v[3] = pf->z1;
+	v[4] = pf->z21; v[5] = pf->hint; v[6] = pf->z3; v[7] = pf->z4;
+}
+
+uint64_t ballot_proof_words(void) {
+	const abdlop_params_struct *tbox = PARAMS->tbox;
+	return (uint64_t) (2 * tbox->kmsis + tbox->l + tbox->lext
+			+ PARAMS->quad_eval->lambda / 2 + tbox->m1 + tbox->m2 - tbox->kmsis
+			+ 2 * (256 / DEG) + 1) * DEG;
+}
+
+int ballot_proof_write(FILE *f, ballot_proof_t *pf) {
+	const int64_t h = (int64_t) (RING_Q / 2);
+	polyvec_ptr v[8];
+	int64_t buf[DEG];
+	int ok = 1;
+
+	ballot_parts(pf, v);
+	for (int k = 0; k <= 8 && ok; k++) {
+		const unsigned len = k < 8 ? polyvec_get_nelems(v[k]) : 1;
+		for (unsigned e = 0; e < len && ok; e++) {
+			poly_get_coeffvec_i64(buf, k < 8 ? polyvec_get_elem(v[k], e) : pf->c);
+			for (int j = 0; j < DEG; j++) {
+				int64_t x = buf[j] % (int64_t) RING_Q;
+				buf[j] = x + (x > h ? -(int64_t) RING_Q : x < -h ? (int64_t) RING_Q : 0);
+			}
+			ok = io_put_words(f, buf, DEG);
+		}
+	}
+	return ok;
+}
+
+int ballot_proof_read(FILE *f, ballot_proof_t *pf) {
+	const int64_t h = (int64_t) (RING_Q / 2);
+	polyvec_ptr v[8];
+	int64_t buf[DEG];
+	int ok = 1;
+
+	ballot_parts(pf, v);
+	for (int k = 0; k <= 8 && ok; k++) {
+		const unsigned len = k < 8 ? polyvec_get_nelems(v[k]) : 1;
+		for (unsigned e = 0; e < len && ok; e++) {
+			ok = io_get_words(f, buf, DEG);
+			for (int j = 0; j < DEG && ok; j++) {
+				ok = buf[j] >= -h && buf[j] <= h;
+			}
+			if (ok) {
+				poly_set_coeffvec_i64(k < 8 ? polyvec_get_elem(v[k], e) : pf->c, buf);
+			}
+		}
+	}
+	return ok;
 }
 
 size_t ballot_proof_size(void) {

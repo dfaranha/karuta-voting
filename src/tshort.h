@@ -25,6 +25,7 @@
 #ifndef TSHORT_H
 #define TSHORT_H
 
+#include <stdio.h>
 #include <stdint.h>
 #include <flint/nmod_poly.h>
 
@@ -88,7 +89,8 @@ void tshort_proof_clear(tshort_proof_t *pf);
 /* Verify that xps[i] is the decryption of cts[i] under pk for the nb
  * ciphertexts of the batch: the proof must be for exactly nb (pf->nb ==
  * nb); recompute Y = M z - c nu and t = Com(Y; r), check c = H(pk, cts,
- * xps, t), z in range and r ternary. The batch size is the verifier's, so a
+ * xps, t), z in range, r ternary and every xps[i] in R_p (the relation
+ * fixes x_p only mod p). The batch size is the verifier's, so a
  * proof cannot cover only some of the ciphertexts it is checked against.
  * Returns 1 iff it verifies. */
 int tshort_verify(const tshort_proof_t *pf, const bgv_pk_t *pk,
@@ -105,6 +107,14 @@ int tshort_check_with_t(const tshort_proof_t *pf, const bgv_pk_t *pk,
 /* Size in bytes of a proof (c, z, r) for a batch of nb, at
  * ceil(log2 2B') bits per z coefficient, 2 bits per r coefficient and the
  * challenge as positions and signs. */
+/* The proof on file (io_create_words / io_open_words with
+ * tshort_proof_words(nb) words per batch of nb). tshort_proof_read takes nb
+ * from the verifier and rejects coefficients out of [0, q). Return 1 on
+ * success. */
+uint64_t tshort_proof_words(int nb);
+int tshort_proof_write(FILE *f, const tshort_proof_t *pf);
+int tshort_proof_read(FILE *f, tshort_proof_t *pf, int nb);
+
 size_t tshort_proof_bytes(int nb);
 
 #ifdef __cplusplus

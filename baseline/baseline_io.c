@@ -322,7 +322,7 @@ static int check(const char *dir, const char *dout, const char *out, int fs) {
 			: "ranges and t = Com(M z - c nu; r)", bad ? "WITH FAILURES" : "all hold");
 
 	/* the plaintexts: against the votes, and against the trustees' */
-	int same_votes = 0, same_trustees = -1, nv;
+	int same_votes = 0, same_trustees = 0, nv;
 	nmod_poly_struct *votes;
 	snprintf(p, sizeof(p), "%s/votes.bin", dir);
 	if (io_read_polys(p, &votes, &nv) && nv == ncts) {
@@ -335,7 +335,7 @@ static int check(const char *dir, const char *dout, const char *out, int fs) {
 		free(sx);
 	}
 	nmod_poly_struct *tally;
-	int nt;
+	int nt = -1;
 	snprintf(p, sizeof(p), "%s/tally-P0.bin", dir);
 	if (io_read_polys(p, &tally, &nt) && nt == ncts) {
 		same_trustees = 1;
@@ -343,10 +343,10 @@ static int check(const char *dir, const char *dout, const char *out, int fs) {
 	}
 	printf("baseline: plaintexts %s the votes cast; %s\n",
 			same_votes ? "are exactly" : "DIFFER FROM",
-			same_trustees < 0 ? "no trustee tally to compare" : same_trustees
+			nt != ncts ? "THE TRUSTEES' TALLY IS MISSING OR MALFORMED" : same_trustees
 			? "identical to the trustees' tally, ciphertext by ciphertext"
 			: "DIFFERENT FROM THE TRUSTEES' TALLY");
-	return bad || !same_votes || same_trustees == 0;
+	return bad || !same_votes || !same_trustees;
 }
 
 int main(int argc, char *argv[]) {

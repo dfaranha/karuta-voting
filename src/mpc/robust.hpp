@@ -34,8 +34,9 @@
  * patch M2 in MP-SPDZ's CryptoPlayer). A peer that misses one, or whose
  * connection fails, is silent from then on at this party: nothing more is
  * sent to it and its messages are empty. That is a deviation in content,
- * which the checks above already handle consistently, and a silent peer is
- * eliminated at the next coin, whose opening it cannot broadcast. This is the
+ * which the checks above already handle consistently: its shares in an
+ * opening are errors that the decoding corrects, and it is eliminated at the
+ * next dealing check, whose broadcast it misses. This is the
  * synchronous model: the deadline must exceed any honest party's delay,
  * otherwise an honest party counts as faulty.
  */
@@ -447,16 +448,26 @@ class RobustMPC : public MPC {
 		crypto_hash_sha256_final(&st, h);
 	}
 
-	/* A joint random seed. With PRSS, open three fresh PRSS randoms (111 bits)
-	 * and hash them: 1 round, and unpredictable before the opening since the
-	 * corrupt party lacks one key. Otherwise (KARUTA_NO_PRSS) commit and
-	 * reveal: 2 broadcasts. */
+	/* A joint random seed. With PRSS, a barrier round, then open three fresh
+	 * PRSS randoms (111 bits) and hash them: 2 rounds, and unpredictable
+	 * before the opening since the corrupt party lacks one key. Otherwise
+	 * (KARUTA_NO_PRSS) commit and reveal: 2 broadcasts. */
 	void coin(unsigned char out[32]) {
 		if (no_prss) {
 			coin_commit(out);
 			return;
 		}
 		if (!prss_ready) prss_setup();
+		/* a barrier first: a party finishes a round once its own messages are
+		 * in, so an honest party can be a round ahead of another. Without the
+		 * barrier its coin shares could reach the corrupt party, which then
+		 * knows the coin, while another honest party still waits for the
+		 * corrupt party's dealing, which can then be adapted to the coin.
+		 * After it, every honest party has finished every earlier round. */
+		{
+			std::vector<octetStream> o(n), i;
+			xchg(o, i);
+		}
 		std::vector<Field> v(3), sec;
 		for (auto& x : v) x = prss_random();
 		ropen(v, sec);

@@ -66,14 +66,14 @@ $(LAZER_LIB): $(wildcard $(LAZER_DIR)/src/*.c $(LAZER_DIR)/src/*.h) $(LAZER_DIR)
 $(BUILD)/test_core: $(SRC)/test_core.c $(CORE) $(SUPPORT) $(HEADERS) | $(BUILD)
 	$(CC) $(CFLAGS) $(SRC)/test_core.c $(CORE) $(SUPPORT) -o $@ $(LIBS)
 
-$(BUILD)/test_shuffle: $(SRC)/test_shuffle.c $(SRC)/shuffle.c $(CORE) $(SUPPORT) $(HEADERS) params/shuffle-w4.h $(LAZER_LIB) | $(BUILD)
-	$(CC) $(CFLAGS) -I$(LAZER_DIR) $(SRC)/test_shuffle.c $(SRC)/shuffle.c $(CORE) $(SUPPORT) -o $@ $(LAZER_LIBS) $(LIBS)
+$(BUILD)/test_shuffle: $(SRC)/test_shuffle.c $(SRC)/shuffle.c $(SRC)/io.c $(CORE) $(SUPPORT) $(HEADERS) params/shuffle-w4.h $(LAZER_LIB) | $(BUILD)
+	$(CC) $(CFLAGS) -I$(LAZER_DIR) $(SRC)/test_shuffle.c $(SRC)/shuffle.c $(SRC)/io.c $(CORE) $(SUPPORT) -o $@ $(LAZER_LIBS) $(LIBS)
 
-$(BUILD)/test_ballot: $(SRC)/test_ballot.c $(SRC)/ballot.c $(SRC)/shuffle.c $(CORE) $(SUPPORT) $(HEADERS) params/ballot.h params/shuffle-w4.h $(LAZER_LIB) | $(BUILD)
-	$(CC) $(CFLAGS) -I$(LAZER_DIR) $(SRC)/test_ballot.c $(SRC)/ballot.c $(SRC)/shuffle.c $(CORE) $(SUPPORT) -o $@ $(LAZER_LIBS) $(LIBS)
+$(BUILD)/test_ballot: $(SRC)/test_ballot.c $(SRC)/ballot.c $(SRC)/shuffle.c $(SRC)/io.c $(CORE) $(SUPPORT) $(HEADERS) params/ballot.h params/shuffle-w4.h $(LAZER_LIB) | $(BUILD)
+	$(CC) $(CFLAGS) -I$(LAZER_DIR) $(SRC)/test_ballot.c $(SRC)/ballot.c $(SRC)/shuffle.c $(SRC)/io.c $(CORE) $(SUPPORT) -o $@ $(LAZER_LIBS) $(LIBS)
 
-$(BUILD)/e2e: $(SRC)/e2e.c $(SRC)/io.c $(SRC)/ballot.c $(SRC)/shuffle.c $(CORE) $(SUPPORT) $(HEADERS) params/ballot.h params/shuffle-w4.h $(LAZER_LIB) | $(BUILD)
-	$(CC) $(CFLAGS) -I$(LAZER_DIR) $(SRC)/e2e.c $(SRC)/io.c $(SRC)/ballot.c $(SRC)/shuffle.c $(CORE) $(SUPPORT) -o $@ $(LAZER_LIBS) $(LIBS)
+$(BUILD)/e2e: $(SRC)/e2e.c $(SRC)/io.c $(SRC)/ballot.c $(SRC)/shuffle.c $(SRC)/tshort.c $(CORE) $(SUPPORT) $(HEADERS) params/ballot.h params/shuffle-w4.h $(LAZER_LIB) | $(BUILD)
+	$(CC) $(CFLAGS) -I$(LAZER_DIR) $(SRC)/e2e.c $(SRC)/io.c $(SRC)/ballot.c $(SRC)/shuffle.c $(SRC)/tshort.c $(CORE) $(SUPPORT) -o $@ $(LAZER_LIBS) $(LIBS)
 
 # the MP-SPDZ baseline's input/output tool (baseline/)
 $(BUILD)/baseline-io: baseline/baseline_io.c $(SRC)/io.c $(SRC)/tshort.c $(CORE) $(SRC)/fastrandombytes.c $(SRC)/randombytes.c $(SRC)/sha224-256.c $(HEADERS) | $(BUILD)
@@ -96,9 +96,10 @@ test: all
 	$(BUILD)/test_shuffle test
 	$(BUILD)/test_ballot test
 	scripts/run-trustees.sh 4 1 14000 selftest
-	scripts/run-trustees.sh 4 1
+	KARUTA_COLLUDE=1 scripts/run-trustees.sh 4 1
 	KARUTA_MPC=abort scripts/run-trustees.sh 4 1
 	scripts/e2e.sh 4
+	scripts/test-board.sh 4
 
 # an election end to end: key generation, voting, 4 mixes, decryption, check
 TAU = 16

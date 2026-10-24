@@ -38,6 +38,7 @@
 #include "shuffle.h"
 #include "lnp_iso.h"
 #include "ring.h"
+#include "io.h"
 #include "sha.h"
 #include "randombytes.h"
 
@@ -527,6 +528,77 @@ void shuffle_proof_free(shuffle_proof_t *pf) {
 	free(pf);
 }
 
+/* The proof as words: per part, every batch's elements (DEG coefficients
+ * each, centred mod q), then v_1 .. v_(tau-1) (N coefficients each, in
+ * [0, q)). */
+#define N_LNP 	(2 * N_TA + N_TB + N_H + N_Z1 + N_Z21 + 2 * N_Z34 + 1)
+
+static void parts(const shuffle_proof_t *pf, int64_t *p[9], unsigned n[9]) {
+	const unsigned m[9] = { N_TA, N_TB, N_H, N_Z1, N_Z21, N_TA, N_Z34, N_Z34, 1 };
+	p[0] = pf->tA1; p[1] = pf->tB; p[2] = pf->h; p[3] = pf->z1; p[4] = pf->z21;
+	p[5] = pf->hint; p[6] = pf->z3; p[7] = pf->z4; p[8] = pf->c;
+	memcpy(n, m, sizeof(m));
+}
+
+uint64_t shuffle_proof_words(int tau) {
+	return (uint64_t) (tau / SHUFFLE_W) * N_LNP * DEG + (uint64_t) (tau - 1) * RING_N;
+}
+
+int shuffle_proof_write(FILE *f, const shuffle_proof_t *pf) {
+	const int64_t h = (int64_t) (RING_Q / 2);
+	unsigned n[9];
+	int64_t *p[9];
+	int64_t buf[RING_N];
+	int ok = 1;
+
+	parts(pf, p, n);
+	for (int k = 0; k < 9 && ok; k++) {
+		const size_t len = (size_t) pf->nb * n[k] * DEG;
+		for (size_t i = 0; i < len && ok; i += RING_N) {
+			const size_t m = len - i < RING_N ? len - i : RING_N;
+			for (size_t j = 0; j < m; j++) {
+				int64_t x = p[k][i + j] % (int64_t) RING_Q;
+				x += x > h ? -(int64_t) RING_Q : x < -h ? (int64_t) RING_Q : 0;
+				buf[j] = x;
+			}
+			ok = io_put_words(f, buf, m);
+		}
+	}
+	for (int j = 1; j < pf->tau && ok; j++) {
+		for (slong i = 0; i < RING_N; i++) {
+			buf[i] = (int64_t) nmod_poly_get_coeff_ui(pf->v[j], i);
+		}
+		ok = io_put_words(f, buf, RING_N);
+	}
+	return ok;
+}
+
+int shuffle_proof_read(FILE *f, shuffle_proof_t *pf) {
+	const int64_t h = (int64_t) (RING_Q / 2);
+	unsigned n[9];
+	int64_t *p[9];
+	int64_t buf[RING_N];
+	int ok = 1;
+
+	parts(pf, p, n);
+	for (int k = 0; k < 9 && ok; k++) {
+		const size_t len = (size_t) pf->nb * n[k] * DEG;
+		ok = io_get_words(f, p[k], len);
+		for (size_t i = 0; i < len && ok; i++) {
+			ok = p[k][i] >= -h && p[k][i] <= h;
+		}
+	}
+	for (int j = 1; j < pf->tau && ok; j++) {
+		ok = io_get_words(f, buf, RING_N);
+		nmod_poly_zero(pf->v[j]);
+		for (slong i = 0; i < RING_N && ok; i++) {
+			ok = buf[i] >= 0 && (uint64_t) buf[i] < RING_Q;
+			nmod_poly_set_coeff_ui(pf->v[j], i, (ulong) buf[i]);
+		}
+	}
+	return ok;
+}
+
 /* The transcript hashes. H0 binds pk, the inputs, the outputs and every t_A1;
  * H1 adds every t_B (its first l rows, the ones holding D); H2 adds v. */
 static void hash_H0(uint8_t H0[32], const bgv_pk_t *pk, const bgv_ct_t *in,
@@ -835,7 +907,9 @@ int shuffle_verify(const bgv_ct_t *out, const shuffle_proof_t *pf,
 		const bgv_ct_t *in, int tau, const bgv_pk_t *pk) {
 	uint8_t H0[32], H1[32];
 	chal_t ch;
-	int ok = (pf->tau == tau && tau % SHUFFLE_W == 0);
+	/* the sizes are the verifier's: a proof with fewer batches would leave
+	 * outputs unchecked, one with more would read past the statement */
+	int ok = (pf->tau == tau && tau % SHUFFLE_W == 0 && pf->nb == tau / SHUFFLE_W);
 
 	if (!ok) {
 		return 0;
@@ -883,6 +957,10 @@ void shuffle_proof_tamper_v(shuffle_proof_t *pf, int j) {
 
 void shuffle_proof_tamper_z1(shuffle_proof_t *pf, int b) {
 	blk(pf->z1, b, N_Z1)[0] += 1;
+}
+
+void shuffle_proof_tamper_nb(shuffle_proof_t *pf, int nb) {
+	pf->nb = nb;
 }
 
 void shuffle_proof_size(shuffle_size_t *sz, const shuffle_proof_t *pf) {
