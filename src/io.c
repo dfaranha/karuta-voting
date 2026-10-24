@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
 
 #include "io.h"
 #include "ring.h"
@@ -18,8 +21,20 @@
 #define IO_POLYS 	3
 #define IO_WORDS 	4
 
-static FILE *open_write(const char *path, uint32_t kind, uint32_t count) {
-	FILE *f = fopen(path, "wb");
+static FILE *open_write_mode(const char *path, uint32_t kind, uint32_t count,
+		int secret) {
+	FILE *f;
+	if (secret) {
+		int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+		if (fd < 0 || fchmod(fd, 0600) != 0 || (f = fdopen(fd, "wb")) == NULL) {
+			if (fd >= 0) {
+				close(fd);
+			}
+			return NULL;
+		}
+	} else {
+		f = fopen(path, "wb");
+	}
 	if (f == NULL) {
 		return NULL;
 	}
@@ -29,6 +44,10 @@ static FILE *open_write(const char *path, uint32_t kind, uint32_t count) {
 		return NULL;
 	}
 	return f;
+}
+
+static FILE *open_write(const char *path, uint32_t kind, uint32_t count) {
+	return open_write_mode(path, kind, count, 0);
 }
 
 static FILE *open_read(const char *path, uint32_t kind, uint32_t *count) {
@@ -180,8 +199,9 @@ void io_free_cts(bgv_ct_t *c, int n) {
 	free(c);
 }
 
-int io_write_polys(const char *path, const nmod_poly_struct *a, int n) {
-	FILE *f = open_write(path, IO_POLYS, (uint32_t) n);
+static int write_polys(const char *path, const nmod_poly_struct *a, int n,
+		int secret) {
+	FILE *f = open_write_mode(path, IO_POLYS, (uint32_t) n, secret);
 	int ok = f != NULL;
 	for (int k = 0; k < n && ok; k++) {
 		ok = put_poly(f, &a[k]);
@@ -190,6 +210,14 @@ int io_write_polys(const char *path, const nmod_poly_struct *a, int n) {
 		ok = (fclose(f) == 0) && ok;
 	}
 	return ok;
+}
+
+int io_write_polys(const char *path, const nmod_poly_struct *a, int n) {
+	return write_polys(path, a, n, 0);
+}
+
+int io_write_secret_polys(const char *path, const nmod_poly_struct *a, int n) {
+	return write_polys(path, a, n, 1);
 }
 
 int io_read_polys(const char *path, nmod_poly_struct **a, int *n) {
@@ -261,6 +289,15 @@ int io_put_words(FILE *f, const int64_t *w, size_t n) {
 
 int io_get_words(FILE *f, int64_t *w, size_t n) {
 	return fread(w, 8, n, f) == n;
+}
+
+void io_free_secret_polys(nmod_poly_struct *a, int n) {
+	for (int k = 0; k < n; k++) {
+		if (a[k].alloc) {
+			explicit_bzero(a[k].coeffs, sizeof(*a[k].coeffs) * a[k].alloc);
+		}
+	}
+	io_free_polys(a, n);
 }
 
 size_t io_ct_bytes_packed(void) {

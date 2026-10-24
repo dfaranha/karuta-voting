@@ -79,14 +79,15 @@ $(BUILD)/e2e: $(SRC)/e2e.c $(SRC)/io.c $(SRC)/ballot.c $(SRC)/shuffle.c $(SRC)/t
 $(BUILD)/baseline-io: baseline/baseline_io.c $(SRC)/io.c $(SRC)/tshort.c $(CORE) $(SRC)/fastrandombytes.c $(SRC)/randombytes.c $(SRC)/sha224-256.c $(HEADERS) | $(BUILD)
 	$(CC) $(CFLAGS) -I$(SRC) baseline/baseline_io.c $(SRC)/io.c $(SRC)/tshort.c $(CORE) $(SRC)/fastrandombytes.c $(SRC)/randombytes.c $(SRC)/sha224-256.c -o $@ $(LIBS)
 
-# rebuilt when the patched sources change (M2-M4 are in Networking/)
-$(SPDZ_LIB): $(wildcard $(SPDZ_DIR)/Networking/*.cpp $(SPDZ_DIR)/Networking/*.h $(SPDZ_DIR)/Networking/*.hpp)
+# rebuilt when the patched sources change (M2-M4 are in Networking/, M5 in
+# Tools/octetStream.h)
+$(SPDZ_LIB): $(wildcard $(SPDZ_DIR)/Networking/*.cpp $(SPDZ_DIR)/Networking/*.h $(SPDZ_DIR)/Networking/*.hpp) $(SPDZ_DIR)/Tools/octetStream.h
 	$(MAKE) -C $(SPDZ_DIR) libSPDZ.so
 
 $(BUILD)/mpc: | $(BUILD)
 	mkdir -p $(BUILD)/mpc
 
-$(BUILD)/trustee: $(SRC)/mpc/trustee.cpp $(SRC)/mpc/mpc.hpp $(SRC)/mpc/robust.hpp $(SPDZ_DIR)/Networking/CryptoPlayer.h $(MPC_C) $(HEADERS) $(SPDZ_DIR)/Protocols/MaliciousRepPrep.hpp $(SPDZ_LIB) | $(BUILD)/mpc
+$(BUILD)/trustee: $(SRC)/mpc/trustee.cpp $(SRC)/mpc/mpc.hpp $(SRC)/mpc/robust.hpp $(SPDZ_DIR)/Networking/CryptoPlayer.h $(SPDZ_DIR)/Tools/octetStream.h $(MPC_C) $(HEADERS) $(SPDZ_DIR)/Protocols/MaliciousRepPrep.hpp $(SPDZ_LIB) | $(BUILD)/mpc
 	for f in $(MPC_C); do $(CC) -O3 -march=native -std=gnu11 -fPIC -c $$f -o $(BUILD)/mpc/$$(basename $$f .c).o; done
 	$(CXX) $(CXXFLAGS) -c $(SRC)/mpc/trustee.cpp -o $(BUILD)/mpc/trustee.o
 	$(CXX) -o $@ $(BUILD)/mpc/trustee.o $(patsubst $(SRC)/%.c,$(BUILD)/mpc/%.o,$(MPC_C)) $(SPDZ_LIBS)

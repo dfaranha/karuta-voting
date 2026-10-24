@@ -43,7 +43,10 @@ read nct wd < <("$io" fs-prep "$dir" "$work")
 run karuta_fs_decrypt decrypt.txt
 attempts=0
 for ((k = 0; k < nct / wd; k++)); do
-    while :; do
+    # an honest batch is accepted with probability about 0.35 per attempt:
+    # 100 rejections in a row mean something is wrong (as in the trustees)
+    for ((a = 1; ; a++)); do
+        [ $a -le 100 ] || { echo "batch $k: no attempt accepted in 100"; exit 1; }
         attempts=$((attempts + 1))
         "$io" fs-commit "$dir" "$work" $k
         run karuta_fs_commit commit.txt

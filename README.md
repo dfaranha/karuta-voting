@@ -26,13 +26,13 @@ Code from the other repositories in `~/projects/mixnets` is copied here and adap
 | `scripts/e2e.sh` | an election end to end on localhost: trustees' key generation, voting and mixing, verification of the board, trustees' decryption, check |
 | `scripts/test-board.sh` | the public checks against a tampered board or decryption |
 | `scripts/run-trustees.sh` | runs the trustees on localhost over TLS (certificates via MP-SPDZ's `setup-ssl.sh`) |
-| `scripts/test-god.sh` | runs the trustees with one party deviating in each of fifteen ways (`KARUTA_CHEAT`) and checks every run still succeeds |
+| `scripts/test-god.sh` | runs the trustees with one party deviating in each of sixteen ways (`KARUTA_CHEAT`) and checks every run still succeeds |
 | `scripts/paper-bench.sh`, `scripts/netem.sh` | the measurements behind the paper's numbers, and the WAN emulation they use (netem on the trustees' ports, as root) |
 | `baseline/`, `scripts/baseline.sh`, `scripts/baseline-fs.sh`, `scripts/validate.sh` | the MP-SPDZ baseline: the trustees' decryption written independently as MP-SPDZ programs (see "MP-SPDZ baseline") |
 | `params/shuffle-w4.sage`, `params/ballot.sage` and their `.h` | the LNP parameters in use, from LaZer's generator at Table 1's values. The other files in `params/` were generated for the previous draft's q |
 | `params/lnp-tbox-codegen.sage`, `params/codegen.sage` | LaZer's parameter scripts, patched: F1 and pinned dimensions, q, γ and D |
 | `params/sweep/` | lattice-estimator scripts: Table 1's security (`calibrate38.py`) and the batch-size sweep of the previous draft |
-| `third_party/MP-SPDZ/` | submodule: MP-SPDZ v0.4.4 plus four patches, branch `karuta-voting` of dfaranha/MP-SPDZ (M1 repeated sacrifice checks, M2 rounds with a deadline, M3 connection setup with a deadline, M4 fixed socket buffers); its `libSPDZ.so` is built there |
+| `third_party/MP-SPDZ/` | submodule: MP-SPDZ v0.4.4 plus five patches, branch `karuta-voting` of dfaranha/MP-SPDZ (M1 repeated sacrifice checks, M2 rounds with a deadline, M3 connection setup with a deadline, M4 fixed socket buffers, M5 a cap on received messages); its `libSPDZ.so` is built there |
 | `third_party/lazer/` | submodule: LaZer, branch `tbox-fixes` of dfaranha/lazer, with correctness fixes, a leak fix and speed-ups (`third_party/PATCHES-lazer.md`), built into `build/liblazer.a` |
 | `third_party/lattice-estimator/` | submodule: the lattice-estimator (malb/lattice-estimator), commit e4333d9 |
 | `third_party/estimator.py` | copied from LaZer, which the parameter scripts load |
@@ -45,7 +45,7 @@ git submodule update --init       # LaZer, MP-SPDZ, lattice-estimator (not recur
 git -C third_party/MP-SPDZ submodule update --init deps/SimpleOT deps/SimplestOT_C deps/simde deps/sse2neon deps/secure-join
 make            # needs FLINT, GMP, MPFR, libsodium, OpenSSL, Boost, cmake and unzip (HEXL is built once, a few minutes)
 make test       # the three test binaries, the CheckBound self-test, decryption on each MPC backend, a tau = 4 election, tampered boards
-make test-god   # the robust backend with one trustee deviating in each of fifteen ways
+make test-god   # the robust backend with one trustee deviating in each of sixteen ways
 make e2e TAU=16 # an election end to end (scripts/e2e.sh); tau must be a multiple of W_S = 4
 make validate   # both MP-SPDZ baselines against the trustees, on a fresh tau = 4 election
 make bench
@@ -55,7 +55,7 @@ To regenerate a parameter header: `cd params && sage lnp-tbox-codegen.sage shuff
 
 ## Status (2026-10-24)
 
-Everything below passes on the current design: `make test` (29 checks, a collusion test of Π_TShort and 13 tampered boards), the 15 GOD fault tests, `make validate`, and elections at τ = 4, 8 and 64 whose decrypted ballots are exactly the votes cast.
+Everything below passes on the current design: `make test` (29 checks, a collusion test of Π_TShort and 13 tampered boards), the 16 GOD fault tests (with and without PRSS), `make validate`, and elections at τ = 4, 8 and 64 whose decrypted ballots are exactly the votes cast.
 
 | Part | State |
 |---|---|
@@ -63,7 +63,7 @@ Everything below passes on the current design: `make test` (29 checks, a collusi
 | Π_Shuffle | W_S = 4 at Table 1's parameters (d = 128, no approximate infinity-norm proof): 7 tests, including tampered v_j, a tampered LNP response, a doubly re-encrypted output, a changed plaintext and re-randomised inputs |
 | Π_Ballot | 6 tests, including overlapping m⁺ and m⁻ and a non-ternary plaintext, both rejected |
 | MPC decryption | key generation, conversion pairs, Π*ModConv, CheckBound and the batched Π_TShort, with 4 trustees and t = 1 over TLS. Every proof verifies, and the same proof is rejected for a wrong plaintext or for a different batch size |
-| Guaranteed output delivery | the default backend. With one trustee deviating in any of fifteen ways, every other party finishes with the right plaintexts and verifying proofs |
+| Guaranteed output delivery | the default backend. With one trustee deviating in any of sixteen ways, every other party finishes with the right plaintexts and verifying proofs |
 | Baseline | two independent MP-SPDZ implementations of the decryption agree with the trustees, ciphertext by ciphertext, on both MPC backends |
 
 ## Parameters and sizes
@@ -263,9 +263,10 @@ MP-SPDZ has nothing robust to patch: its malicious Shamir aborts on any inconsis
 - **Dealings are checked** in batches against a joint coin, opened after a barrier round so that no honest party reveals its coin share before every honest party has received every dealing (otherwise the corrupt party could learn the coin from a party one round ahead and adapt a dealing it still owes another), with complaints over a 2-round broadcast built from point-to-point channels (OM(1)). Every complaint is a dispute between dealer and complainer; a disputed dealer is kept out of recombination, and a party in two disputes is eliminated.
 - **Elimination.** An identified party is eliminated at every honest party alike, cut off, and ignored from then on; with t = 1 the checks are then skipped. Eliminations made during key generation carry over to decryption (`eliminated-P<i>.txt`).
 - **Omissions.** Every round has a deadline (`KARUTA_TIMEOUT`, default 60 s, patch M2), and so does connection setup (`KARUTA_SETUP_TIMEOUT`, default 60 s, patch M3). A peer that misses one is silent from then on and is eliminated at the next dealing check, whose broadcast it misses. This is the synchronous model: the deadline must exceed any honest party's delay.
+- **Message sizes are capped** before anything is allocated (patch M5): at the size the round expects, by default the largest message the party itself sends in it, since rounds are symmetric. A longer message makes its sender silent.
 - **Messages** carry field elements at 38 bits. Sockets use fixed 4 MB buffers (patch M4, `KARUTA_SOCKBUF`): with the kernel's autotuning, TLS with `TCP_NODELAY` moved only 64–250 KB per round trip under WAN latency.
 
-`scripts/test-god.sh [party]` (or `make test-god`) runs one ballot with that party, 2 by default, deviating in each way. Each run must end with correct plaintexts, verifying proofs and every other process exiting 0. With a 3 s round deadline and a 5 s setup deadline, all fifteen pass.
+`scripts/test-god.sh [party]` (or `make test-god`) runs one ballot with that party, 2 by default, deviating in each way. Each run must end with correct plaintexts, verifying proofs and every other process exiting 0. With a 3 s round deadline and a 5 s setup deadline, all sixteen pass, also with `KARUTA_NO_PRSS=1`.
 
 | Deviation (`KARUTA_CHEAT=2:mode`) | Outcome |
 |---|---|
@@ -280,6 +281,7 @@ MP-SPDZ has nothing robust to patch: its malicious Shamir aborts on any inconsis
 | `bcast`: a different broadcast message to one party | the relays outvote it |
 | `prss`: inconsistent PRSS keys or key hashes | the 3 sets containing it are dropped |
 | `crash@3`, `crash@300`, `silent@3`, `silent@300` | silent from then on, and eliminated at the next dealing check, if any |
+| `long`: from round 50, every message 1 MB longer than the round expects | rejected before allocation; silent from then on, and eliminated at the next dealing check |
 | `absent`: never starts | silent from the setup deadline; eliminated at the first dealing check |
 
 **Not covered.** A trustee that connects but then stalls its TLS handshake delays the others by up to the 300 s socket timeout before it counts as absent. The decoder and broadcast are written for t = 1 (n ≥ 4); a larger t would need Berlekamp–Welch and a longer broadcast.

@@ -1,6 +1,6 @@
 # Changes to MP-SPDZ
 
-The submodule `third_party/MP-SPDZ` is branch `karuta-voting` of dfaranha/MP-SPDZ, a fork of data61/MP-SPDZ: two commits on v0.4.4 (113c4e4), one for M1 and one for M2–M4. Changes are marked `karuta-voting M<n>` in the code.
+The submodule `third_party/MP-SPDZ` is branch `karuta-voting` of dfaranha/MP-SPDZ, a fork of data61/MP-SPDZ: three commits on v0.4.4 (113c4e4): one for M1, one for M2–M4 and one for M5. Changes are marked `karuta-voting M<n>` in the code.
 
 Its own submodules are not all needed: `libSPDZ.so` and `malicious-shamir-party.x` build with `deps/SimpleOT`, `deps/SimplestOT_C`, `deps/simde`, `deps/sse2neon` and `deps/secure-join` (see the README); `deps/libOTe*` and `Programs/Circuits` are not used.
 
@@ -61,6 +61,14 @@ The trustees then use a static address list instead of MP-SPDZ's coordination se
 
 **The fix:** `KARUTA_SOCKBUF=<bytes>` sets `SO_SNDBUF` and `SO_RCVBUF` before connecting or listening, so the window scale is negotiated for them; the kernel caps them at `net.core.{w,r}mem_max`. Without the variable, the code is upstream's. The trustees set 4 MB unless the variable is already set (`KARUTA_SOCKBUF=0` keeps autotuning). Under 50 ms round trips, a 4.5 MB round then takes about 0.1 s, conversion pairs take 0.2 s per ballot instead of 0.73 s, and decryption takes 2.7 s per ballot instead of 3.8 s. On localhost it makes no difference.
 
+## M5: a cap on received messages
+
+**Files:** `Tools/octetStream.h` (`octetStream::max_receive`, checked in `Receive`).
+
+**The problem:** `Receive` reads the 8-byte length the peer announces and allocates that much before reading the body. A corrupt peer can therefore make an honest party allocate gigabytes, and the robust backend's broadcast would relay them to every other party. Only lengths that cannot be allocated at all failed, with `bad_alloc`.
+
+**The fix:** `max_receive` (default `SIZE_MAX`, so the code is upstream's unless it is set) bounds the announced length; a longer one throws before anything is allocated. Thrown in the receiving thread, it fails that connection, which the robust backend treats as a silent peer. The robust backend sets the bound per round: by default the largest message the party itself sends in that round, since every round is symmetric, and explicit bounds for the asymmetric ones (a broadcast's relay, published shares). It adds 64 bytes of slack. `KARUTA_CHEAT=<party>:long`, one of the GOD tests, pads every message by 1 MB from round 50 on.
+
 ## Which backend uses which patch
 
-M1 matters only for the security-with-abort backend (`KARUTA_MPC=abort`). The default backend with guaranteed output delivery (`src/mpc/robust.hpp`) does not use MP-SPDZ's protocols: it needs robustness in the preprocessing, not only in the openings. It uses MP-SPDZ's TLS networking, with M2's deadline-bounded exchange, M3's tolerant setup and M4's socket buffers, and its field type.
+M1 matters only for the security-with-abort backend (`KARUTA_MPC=abort`). The default backend with guaranteed output delivery (`src/mpc/robust.hpp`) does not use MP-SPDZ's protocols: it needs robustness in the preprocessing, not only in the openings. It uses MP-SPDZ's TLS networking, with M2's deadline-bounded exchange, M3's tolerant setup, M4's socket buffers and M5's cap on received messages, and its field type.

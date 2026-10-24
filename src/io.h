@@ -38,6 +38,11 @@ int io_write_polys(const char *path, const nmod_poly_struct *a, int n);
 int io_read_polys(const char *path, nmod_poly_struct **a, int *n);
 void io_free_polys(nmod_poly_struct *a, int n);
 
+/* A trustee's key shares: written readable by its owner only (mode 0600,
+ * also when the file existed), and wiped from memory when freed. */
+int io_write_secret_polys(const char *path, const nmod_poly_struct *a, int n);
+void io_free_secret_polys(nmod_poly_struct *a, int n);
+
 /* Proofs: a file of n 64-bit words after the header, written and read by
  * the proof's own module (shuffle.c, ballot.c, tshort.c). io_open_words
  * checks that the file holds exactly n words, n being the reader's; close

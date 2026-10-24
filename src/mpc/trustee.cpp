@@ -14,30 +14,35 @@
  *
  * Stage a: distributed key generation. [s] and [eps] are CBD_1, each
  * coefficient b1 - b2 for shared random bits; b = A[s] + p[eps] is computed
- * locally and opened. A debug check then encrypts a public message under the
- * opened key and opens x_q = c2 - <[s], c1>, which exposes the decryption
- * noise and is only there to validate the shared key: the modulus conversion
- * Pi*_ModConv replaces it.
+ * locally and opened.
  *
- * Stage c: conversion pairs r' = 3 u + d (cf. Appendix E) and Pi*_ModConv
- * (Figure 5), decrypting test ballots re-encrypted XI1 times.
+ * Stage b: conversion pairs r' = 3 u + d (cf. Appendix E) and Pi*_ModConv
+ * (Figure 5), decrypting the mixed ciphertexts (or, without a directory,
+ * test ballots re-encrypted XI1 times), and Pi_TShort for every batch of W_D
+ * plaintexts. Decrypting assumes well-formed ciphertexts, with noise below
+ * B_Dec: the ballot and shuffle proofs must be verified first (e2e verify).
  *
  * Usage: trustee <party> [nparties = XI2] [port base = 14000] [ciphertexts = 4]
  * [mode [dir]], mode one of test (the default), selftest, keygen (write
  * <dir>/pk.bin and <dir>/share-P<party>.bin) and decrypt (decrypt
- * <dir>/mixed.bin with proofs, write <dir>/tally-P<party>.bin). Environment: KARUTA_MPC=abort, KARUTA_BATCH (preprocessing batch
+ * <dir>/mixed.bin with proofs, write <dir>/tally-P<party>.bin and the proofs
+ * <dir>/dproofs-P<party>.bin, or no tally if a proof fails). Environment:
+ * KARUTA_MPC=abort, KARUTA_BATCH (preprocessing batch
  * size), KARUTA_SETUP_TIMEOUT (robust backend: seconds to wait for all peers
  * at connection setup, default 60), KARUTA_PREP_AHEAD=k (robust backend: generate the preprocessing for
  * k ciphertexts at a time, rounded up to whole batches of W_D, before
  * decrypting them, so that decryption is purely online), KARUTA_TIMEOUT (robust backend: seconds per round before a peer counts
  * as silent, default 60), KARUTA_CHEAT=<party>:<mode> (robust backend, for
- * tests: that party deviates; modes open, deal1, deal2, vss, mul, bcast, and
- * silent@<round> or crash@<round>, which stop it at that round, and absent,
- * for which scripts/run-trustees.sh does not start it at all).
+ * tests: that party deviates; modes open, deal1, deal2, vss, vss2, mul,
+ * fastmul, fastonly, bcast, prss, long (oversized messages), silent@<round>
+ * or crash@<round>, which stop it at that round, and absent, for which
+ * scripts/run-trustees.sh does not start it at all), KARUTA_COLLUDE=1 (all
+ * trustees try to prove a plaintext outside R_p, which must be rejected).
  */
 
 /* Our headers, and FLINT through them, first: a macro in MP-SPDZ's headers
  * breaks FLINT's nmod_poly.h otherwise. */
+#include <cerrno>
 #include "../params.h"
 #include "../ring.h"
 #include "../bgv.h"
@@ -1025,14 +1030,49 @@ static void public_seed(unsigned char seed[32], const char *label) {
 }
 
 
+/* A whole number in [lo, hi] from s (an argument or environment variable
+ * called name), or exit with an error: atoi would silently take garbage as 0
+ * and wrap out-of-range values. */
+static long parse_num(const char *name, const char *s, long lo, long hi) {
+	char *end;
+	errno = 0;
+	const long v = strtol(s, &end, 10);
+	if (errno || end == s || *end != '\0' || v < lo || v > hi) {
+		fprintf(stderr, "trustee: %s must be a whole number in [%ld, %ld], not "
+				"\"%s\"\n", name, lo, hi, s);
+		exit(1);
+	}
+	return v;
+}
+
+static long env_num(const char *name, long dflt, long lo, long hi) {
+	const char *s = getenv(name);
+	return s ? parse_num(name, s, lo, hi) : dflt;
+}
+
+/* seconds, in (0, 1 day] */
+static double env_seconds(const char *name, double dflt) {
+	const char *s = getenv(name);
+	if (!s) return dflt;
+	char *end;
+	errno = 0;
+	const double v = strtod(s, &end);
+	if (errno || end == s || *end != '\0' || !(v > 0 && v <= 86400)) {
+		fprintf(stderr, "trustee: %s must be a number of seconds in (0, 86400], "
+				"not \"%s\"\n", name, s);
+		exit(1);
+	}
+	return v;
+}
+
 int main(int argc, char *argv[]) {
 	if (argc < 2) {
 		std::cerr << "usage: " << argv[0] << " <party> [nparties] [port base]\n";
 		return 1;
 	}
-	int me = atoi(argv[1]);
-	int nparties = argc > 2 ? atoi(argv[2]) : XI2;
-	int port = argc > 3 ? atoi(argv[3]) : 14000;
+	int nparties = argc > 2 ? (int) parse_num("the number of parties", argv[2], 2, 64) : XI2;
+	int me = (int) parse_num("the party", argv[1], 0, nparties - 1);
+	int port = argc > 3 ? (int) parse_num("the port", argv[3], 1, 65535 - nparties) : 14000;
 	const size_t KN = (size_t) BGV_K * RING_N;
 
 	ring_setup();
@@ -1046,8 +1086,9 @@ int main(int argc, char *argv[]) {
 	 * abort); the default is the robust backend (guaranteed output delivery) */
 	const char *backend = getenv("KARUTA_MPC");
 	const bool robust = !(backend && strcmp(backend, "abort") == 0);
-	OnlineOptions::singleton.batch_size = getenv("KARUTA_BATCH") ?
-			atoi(getenv("KARUTA_BATCH")) : robust ? 1000000 : 100000;
+	OnlineOptions::singleton.batch_size = env_num("KARUTA_BATCH",
+			robust ? 1000000 : 100000, 1, 1L << 26);
+	const double round_timeout = env_seconds("KARUTA_TIMEOUT", 60);
 	ShamirOptions::s().nparties = nparties;
 	ShamirOptions::s().threshold = (nparties - 1) / 2;
 	/* a crashed peer must not kill us on write */
@@ -1063,8 +1104,7 @@ int main(int argc, char *argv[]) {
 	setenv("KARUTA_SOCKBUF", "4194304", 0);
 	std::unique_ptr<Names> names;
 	if (robust) {
-		PlainPlayer::setup_timeout = getenv("KARUTA_SETUP_TIMEOUT") ?
-				atof(getenv("KARUTA_SETUP_TIMEOUT")) : 60;
+		PlainPlayer::setup_timeout = env_seconds("KARUTA_SETUP_TIMEOUT", 60);
 		names.reset(new Names(me, port, std::vector<std::string>(nparties, "localhost")));
 	} else {
 		names.reset(new Names(me, nparties, "localhost", port));
@@ -1075,8 +1115,7 @@ int main(int argc, char *argv[]) {
 		mpcp.reset(new AbortMPC(P));
 		conv_init();
 	} else {
-		mpcp.reset(new RobustMPC(P, OnlineOptions::singleton.batch_size,
-				getenv("KARUTA_TIMEOUT") ? atof(getenv("KARUTA_TIMEOUT")) : 60));
+		mpcp.reset(new RobustMPC(P, OnlineOptions::singleton.batch_size, round_timeout));
 	}
 	MPC& mpc = *mpcp;
 
@@ -1203,7 +1242,7 @@ int main(int argc, char *argv[]) {
 			return 1;
 		}
 		for (int i = 0; i < 2 * BGV_K; i++) poly_to_shares(sk, i * RING_N, &sh[i]);
-		io_free_polys(sh, nsh);
+		io_free_secret_polys(sh, nsh);
 		if (FILE *f = fopen(elim_file.c_str(), "r")) {
 			std::vector<char> el(nparties, 0);
 			int i;
@@ -1269,7 +1308,7 @@ int main(int argc, char *argv[]) {
 			ring_init(&sh[i]);
 			shares_to_poly(&sh[i], sk, i * RING_N);
 		}
-		int wok = io_write_polys(share_file.c_str(), sh.data(), 2 * BGV_K);
+		int wok = io_write_secret_polys(share_file.c_str(), sh.data(), 2 * BGV_K);
 		if (FILE *f = fopen(elim_file.c_str(), "w")) {
 			const std::vector<char> el = mpc.eliminated();
 			for (size_t i = 0; i < el.size(); i++) {
@@ -1280,7 +1319,11 @@ int main(int argc, char *argv[]) {
 			wok = 0;
 		}
 		if (me == 0) wok = wok && io_write_pk((dir + "/pk.bin").c_str(), &pk);
-		for (auto& x : sh) ring_clear(&x);
+		for (auto& x : sh) {
+			if (x.alloc) sodium_memzero(x.coeffs, sizeof(*x.coeffs) * x.alloc);
+			ring_clear(&x);
+		}
+		sodium_memzero(sk.data(), sizeof(SShare) * sk.size());
 		printf("trustee %d: MPC %s; key generation %.1f ms (shared bits %.1f ms); %s\n",
 				me, mpc.name(), t_keygen, t_bits, wok ? "key written" : "WRITE FAILED");
 		if (!mpc.stats().empty()) printf("%s\n", mpc.stats().c_str());
@@ -1301,7 +1344,9 @@ int main(int argc, char *argv[]) {
 		fprintf(stderr, "trustee %d: cannot read %s/mixed.bin\n", me, dir.c_str());
 		return 1;
 	}
-	const int NCT = decrypt ? ncts : argc > 4 ? atoi(argv[4]) : 4;	/* ciphertexts to decrypt */
+	/* ciphertexts to decrypt */
+	const int NCT = decrypt ? ncts : argc > 4 ? (int) parse_num("the number of ciphertexts",
+			argv[4], 1, 1L << 24) : 4;
 	std::vector<nmod_poly_struct> tally(NCT);
 	bgv_bounds_t bnd;
 	bgv_bounds(&bnd, XI1);
@@ -1312,7 +1357,7 @@ int main(int argc, char *argv[]) {
 	/* one extra set of N pairs covers the rare retries */
 	/* KARUTA_PAIRS: ciphertexts' worth to make up front (default one spare);
 	 * modconv makes more if they run out */
-	const size_t pairs_ct = getenv("KARUTA_PAIRS") ? atoi(getenv("KARUTA_PAIRS")) : NCT + 1;
+	const size_t pairs_ct = env_num("KARUTA_PAIRS", NCT + 1, 0, 1L << 24);
 	gen_pairs(mpc, pairs_ct * RING_N, rq, d0, proposed);
 	mpc.check();
 	double t_pairs = ms_since(t1);
@@ -1349,7 +1394,7 @@ int main(int argc, char *argv[]) {
 	 * needed is a spill, timed and reported apart */
 	/* rounded up to whole batches, so that every window starts a batch and
 	 * covers whole batches */
-	const int ahead_env = getenv("KARUTA_PREP_AHEAD") ? atoi(getenv("KARUTA_PREP_AHEAD")) : 0;
+	const int ahead_env = (int) env_num("KARUTA_PREP_AHEAD", 0, 0, 1L << 24);
 	const int ahead = ahead_env > 0 ? (ahead_env + TS_WD - 1) / TS_WD * TS_WD : 0;
 	const size_t NW = (size_t) TS_LW * RING_N;	/* per attempt, full batch */
 	const size_t bits_per_attempt = (size_t) TS_LK * RING_N * (TS_LOG_BK + 1)
@@ -1591,6 +1636,9 @@ int main(int argc, char *argv[]) {
 	bgv_pk_clear(&pk);
 	tshort_finish();
 	ring_finish();
+	/* the key shares, and the witness built from them */
+	sodium_memzero(sk.data(), sizeof(SShare) * sk.size());
+	sodium_memzero(w.data(), sizeof(SShare) * w.size());
 	int rc = (ok && vok && !vbad) ? 0 : 1;
 	if (mpc.dirty_exit()) {
 		fflush(stdout);

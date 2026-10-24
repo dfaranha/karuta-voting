@@ -14,7 +14,7 @@ fail=0
 export KARUTA_TIMEOUT=${KARUTA_TIMEOUT:-3} KARUTA_SETUP_TIMEOUT=${KARUTA_SETUP_TIMEOUT:-5}
 honest=$(( who == 0 ? 1 : 0 ))
 out=$root/build/mpcrun/out$honest.txt
-for mode in open deal1 deal2 vss vss2 mul fastmul fastonly bcast prss crash@3 silent@3 crash@300 silent@300 absent; do
+for mode in open deal1 deal2 vss vss2 mul fastmul fastonly bcast prss crash@3 silent@3 crash@300 silent@300 long absent; do
     if KARUTA_CHEAT=$who:$mode "$root/scripts/run-trustees.sh" 4 1 "${KARUTA_PORT:-14000}" > /dev/null 2>&1 \
         && grep -q "all plaintexts correct" "$out" \
         && grep -q "all proofs verify, wrong plaintexts rejected" "$out"; then

@@ -10,6 +10,8 @@
 # Fails on the first mismatch. Localhost ports 15300 (trustees), 15100 and
 # 15200 (baselines), outside the WAN emulation's 14000-14015.
 set -eo pipefail
+# deviations and test-only modes must not leak into the comparison
+unset KARUTA_CHEAT KARUTA_COLLUDE
 root=$(cd "$(dirname "$0")/.." && pwd)
 tau=${1:-4}
 dir=$root/build/validate

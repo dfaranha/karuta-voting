@@ -108,7 +108,7 @@ class RobustMPC : public MPC {
 	size_t st_corrected = 0, st_conflicts = 0, st_published = 0;
 	size_t st_disq = 0, st_synfail = 0, st_badcoin = 0, st_rounds = 0;
 	size_t st_silent = 0, st_triples = 0, st_bits = 0, st_sent = 0, st_badbcast = 0;
-	size_t st_lazy_recovered = 0, st_lean_reopened = 0, st_bits_made = 0, st_vss_calls = 0;
+	size_t st_lean_reopened = 0, st_bits_made = 0, st_vss_calls = 0;
 
 	/* bytes sent by purpose: the innermost purpose set by a Purpose guard */
 	enum { P_RANDOM, P_PRODUCTS, P_BITS, P_BEAVER, P_OPEN, P_FAST, P_COUNT };
@@ -220,16 +220,31 @@ class RobustMPC : public MPC {
 	size_t xs_n[4] = { 0 }, xs_bytes[4] = { 0 };
 	double xs_ms[4] = { 0 };
 
-	void xchg(std::vector<octetStream>& out, std::vector<octetStream>& in) {
+	/* cap: the most bytes accepted from a peer (patch M5: checked before
+	 * allocating; a peer that sends more is silent from then on). By default
+	 * the largest message this party sends in the round: every round is
+	 * symmetric, each party sending what it expects to receive, except those
+	 * passing a cap. */
+	void xchg(std::vector<octetStream>& out, std::vector<octetStream>& in,
+			size_t cap = 0) {
 		out.resize(n);
+		if (cap == 0) {
+			for (int j = 0; j < n; j++) cap = std::max(cap, out[j].get_length());
+		}
+		cap += 64;
+		/* long: from round 50 on, messages 1 MB longer than expected */
+		if (cheat == "long" && st_rounds + 1 >= 50) {
+			std::vector<octet> pad(1 << 20, 0);
+			for (int j = 0; j < n; j++) out[j].append(pad.data(), pad.size());
+		}
 		in.assign(n, octetStream());
 		st_rounds++;
 		st_rounds_by[purpose]++;
-		if (cheat.rfind("crash@", 0) == 0 && st_rounds >= std::stoul(cheat.substr(6))) {
+		if (cheat.rfind("crash@", 0) == 0 && st_rounds >= strtoul(cheat.c_str() + 6, nullptr, 10)) {
 			fflush(stdout);
 			_exit(3);
 		}
-		if (cheat.rfind("silent@", 0) == 0 && st_rounds >= std::stoul(cheat.substr(7))) {
+		if (cheat.rfind("silent@", 0) == 0 && st_rounds >= strtoul(cheat.c_str() + 7, nullptr, 10)) {
 			for (;;) pause();
 		}
 		/* no communication with eliminated parties (their messages would be
@@ -251,6 +266,7 @@ class RobustMPC : public MPC {
 			ok[j] = 1;
 			os[j] = new octetStream(out[j]);
 			is[j] = new octetStream();
+			is[j]->max_receive = cap;
 		}
 		for (int j = 0; j < n; j++) {
 			if (os[j]) {
@@ -366,15 +382,19 @@ class RobustMPC : public MPC {
 	 * smallest): with one corrupt party, an honest sender's copies are right
 	 * but one, and a corrupt sender's copies are the same multiset at every
 	 * honest party. With t_left = 0, everyone left is honest: one round. */
-	void bcast(const octetStream& mine, std::vector<octetStream>& got) {
+	/* cap: the longest message any party may broadcast, if not mine's
+	 * length (a symmetric broadcast) */
+	void bcast(const octetStream& mine, std::vector<octetStream>& got,
+			size_t cap = 0) {
 		std::vector<octetStream> out(n), r1;
+		if (cap == 0) cap = mine.get_length();
 		for (int j = 0; j < n; j++) {
 			out[j] = mine;
 		}
 		if (cheat == "bcast") {
 			out[(me + 1) % n].append((const octet *) "!", 1);
 		}
-		xchg(out, r1);
+		xchg(out, r1, cap);
 		got.assign(n, octetStream());
 		got[me] = mine;
 		if (t_left() == 0) {
@@ -391,7 +411,8 @@ class RobustMPC : public MPC {
 			relay.append(r1[j].get_data(), r1[j].get_length());
 		}
 		std::vector<octetStream> out2(n, relay), r2;
-		xchg(out2, r2);
+		/* a relay carries n - 1 copies, each at most cap + 64 bytes */
+		xchg(out2, r2, (n - 1) * (cap + 64 + 16));
 		typedef std::pair<const octet *, size_t> Copy;
 		std::vector<std::vector<Copy>> copies(n);
 		for (int s = 0; s < n; s++) {
@@ -670,15 +691,10 @@ class RobustMPC : public MPC {
 		}
 	}
 
-	/* Open a large batch with less traffic, at the cost of two fixed rounds
-	 * (used for the squares of the bits). With t_left = 1, each active party
-	 * sends its shares to its next two active parties only: a receiver holds
-	 * three points of a line, which are consistent iff right (honest shares
-	 * are consistent, and one wrong point breaks the line). A receiver whose
-	 * points are inconsistent anywhere requests the batch from the active
-	 * party that did not send to it and decodes all four. With t_left = 0,
-	 * everyone left is honest: one share from the previous active party
-	 * suffices. Two thirds (or one third) of the traffic of ropen. */
+	/* Open when everyone left is honest (t_left = 0): one share from the
+	 * previous active party suffices, a third of the traffic of ropen. With
+	 * a corrupt party possibly left it falls back to ropen (ropen_lean only
+	 * calls it with t_left = 0, or when eliminated itself). */
 	void ropen_lazy(const std::vector<Field>& mine, std::vector<Field>& sec) {
 		const std::vector<int> act = active();
 		const int na = act.size();
@@ -691,81 +707,23 @@ class RobustMPC : public MPC {
 			sec.assign(mine.size(), u64_to_field(1));
 			return;
 		}
-		if (na != 4 && t_left() > 0) {
+		if (t_left() > 0) {
 			ropen(mine, sec);
 			return;
 		}
 		const size_t K = mine.size();
 		const int pos = std::find(act.begin(), act.end(), me) - act.begin();
-		const int fan = t_left() > 0 ? 2 : 1;
+		const int to = act[(pos + 1) % na], from = act[(pos - 1 + na) % na];
 		std::vector<octetStream> out(n), in;
-		/* open cheat: wrong shares here too, different per receiver */
-		auto shares_for = [&](int j) {
-			if (cheat != "open") return mine;
-			std::vector<Field> bad(mine);
-			for (auto& v : bad) v = v + u64_to_field(1 + j);
-			return bad;
-		};
-		for (int d = 1; d <= fan; d++) {
-			const int j = act[(pos + d) % na];
-			pack(out[j], shares_for(j));
-		}
+		pack(out[to], mine);
 		xchg(out, in);
-		std::vector<int> from;
-		for (int d = 1; d <= fan; d++) from.push_back(act[(pos - d + na) % na]);
-		std::vector<std::vector<Field>> sh(n);
-		sh[me] = mine;
-		for (int j : from) unpack(in[j], K, sh[j]);
+		std::vector<Field> other;
+		unpack(in[from], K, other);
+		const Field inv = (X[from] - X[me]).invert();
 		sec.resize(K);
-		if (fan == 1) {
-			const int a = me, b = from[0];
-			const Field inv = (X[b] - X[a]).invert();
-			for (size_t k = 0; k < K; k++) {
-				Field m = (sh[b][k] - sh[a][k]) * inv;
-				sec[k] = sh[a][k] - m * X[a];
-			}
-			return;
-		}
-		const int a = me, b = from[0], c3 = from[1];
-		const Field inv = (X[b] - X[a]).invert();
-		bool bad = false;
 		for (size_t k = 0; k < K; k++) {
-			Field m = (sh[b][k] - sh[a][k]) * inv;
-			Field c = sh[a][k] - m * X[a];
-			if (!(sh[c3][k] == c + m * X[c3])) bad = true;
-			sec[k] = c;
-		}
-		/* requests to, and answers from, the party that did not send to me */
-		/* I received from my previous two; the next one did not send */
-		const int missing = act[(pos + 1) % na];
-		std::vector<octetStream> req(n), got;
-		if (bad) req[missing].append((const octet *) "?", 1);
-		xchg(req, got);
-		std::vector<octetStream> ans(n), got2;
-		for (int j = 0; j < n; j++) {
-			if (j != me && got[j].get_length() == 1) pack(ans[j], shares_for(j));
-		}
-		xchg(ans, got2);
-		if (!bad) return;
-		st_lazy_recovered++;
-		unpack(got2[missing], K, sh[missing]);
-		/* all four points: the line through three of them */
-		for (size_t k = 0; k < K; k++) {
-			bool ok = false;
-			for (int u = 0; u < na && !ok; u++) {
-				for (int v = u + 1; v < na && !ok; v++) {
-					const int pu = act[u], pv = act[v];
-					Field mm = (sh[pv][k] - sh[pu][k]) * (X[pv] - X[pu]).invert();
-					Field cc = sh[pu][k] - mm * X[pu];
-					int agree = 0;
-					for (int w = 0; w < na; w++) agree += sh[act[w]][k] == cc + mm * X[act[w]];
-					if (agree >= na - 1) {
-						sec[k] = cc;
-						ok = true;
-					}
-				}
-			}
-			if (!ok) throw std::runtime_error("robust: undecodable lazy opening");
+			Field m = (other[k] - mine[k]) * inv;
+			sec[k] = mine[k] - m * X[me];
 		}
 	}
 
@@ -993,7 +951,9 @@ class RobustMPC : public MPC {
 				pack(pm, pv);
 			}
 			std::vector<octetStream> pg;
-			bcast(pm, pg);
+			/* asymmetric: a dealer publishes up to n - 1 complainers' w
+			 * values, packed at Q_BITS bits */
+			bcast(pm, pg, ((size_t) (n - 1) * w * Q_BITS + 7) / 8 + 16);
 			for (int i = 0; i < n; i++) {
 				if (!next[i] || elim[i]) continue;
 				std::vector<Field> all;
@@ -1327,6 +1287,7 @@ class RobustMPC : public MPC {
 	bool fast = false;
 	std::vector<Dealing> pend;
 	std::vector<char> region_recomb;	/* dealers the region's products used */
+	std::vector<char> region_elim;	/* the eliminations when the region began */
 	bool fast_off = false;	/* set by a failed product check in a region */
 	size_t st_fast_mults = 0, st_fast_fail = 0;
 
@@ -1356,6 +1317,16 @@ class RobustMPC : public MPC {
 	}
 
 	bool fast_check() {
+		/* a dealer the products used, eliminated during the region (with
+		 * KARUTA_NO_PRSS, randoms are dealt and checked inside regions): its
+		 * products cannot be trusted, and with t_left = 0 nothing below
+		 * would check them */
+		for (int i = 0; i < n; i++) {
+			if (region_recomb[i] && elim[i] && !region_elim[i]) {
+				pend.clear();
+				return false;
+			}
+		}
 		if (pend.empty() || t_left() == 0) {
 			pend.clear();
 			return true;
@@ -1652,6 +1623,7 @@ public:
 		fast = !off && (!fast_off || t_left() == 0);
 		pend.clear();
 		region_recomb.assign(n, 0);
+		region_elim = elim;
 	}
 
 	bool fast_end() {
@@ -1768,12 +1740,12 @@ public:
 				"corrected locally, %zu complaints, %zu shares published, %zu "
 				"dealers disqualified, %zu failed product checks, %zu bad coin "
 				"openings, %zu missing broadcasts, %zu peers silent; %zu rounds; consumed %zu triples and "
-				"%zu bits; %zu lazy openings recovered, %zu lean openings reopened; %zu PRSS sets dropped; %zu products in fast regions, %zu "
+				"%zu bits; %zu lean openings reopened; %zu PRSS sets dropped; %zu products in fast regions, %zu "
 				"regions recomputed; sent %.1f MB (random sharings %.1f, products %.1f, "
 				"opening squares for bits %.1f, Beaver openings %.1f, other "
 				"openings %.1f, fast products %.1f)", el.c_str(), st_corrected, st_conflicts,
 				st_published, st_disq, st_synfail, st_badcoin, st_badbcast, st_silent, st_rounds,
-				st_triples, st_bits, st_lazy_recovered, st_lean_reopened, st_prss_dropped, st_fast_mults, st_fast_fail,
+				st_triples, st_bits, st_lean_reopened, st_prss_dropped, st_fast_mults, st_fast_fail,
 				st_sent / 1e6, st_by[P_RANDOM] / 1e6,
 				st_by[P_PRODUCTS] / 1e6, st_by[P_BITS] / 1e6, st_by[P_BEAVER] / 1e6,
 				st_by[P_OPEN] / 1e6, st_by[P_FAST] / 1e6);

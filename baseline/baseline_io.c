@@ -35,6 +35,9 @@
  * b's proof are C b and T, Z, R PB b + i.
  */
 
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -98,12 +101,23 @@ static int put_secret(const char *dir, const char *work) {
 	nmod_poly_struct *sh0, *sh1;
 	int n0, n1;
 	snprintf(p, sizeof(p), "%s/share-P0.bin", dir);
-	if (!io_read_polys(p, &sh0, &n0)) return fprintf(stderr, "cannot read %s\n", p), 0;
+	if (!io_read_polys(p, &sh0, &n0) || n0 != 2 * BGV_K)
+		return fprintf(stderr, "cannot read %d key shares from %s\n", 2 * BGV_K, p), 0;
 	snprintf(p, sizeof(p), "%s/share-P1.bin", dir);
-	if (!io_read_polys(p, &sh1, &n1)) return fprintf(stderr, "cannot read %s\n", p), 0;
+	if (!io_read_polys(p, &sh1, &n1) || n1 != 2 * BGV_K) {
+		io_free_secret_polys(sh0, n0);
+		return fprintf(stderr, "cannot read %d key shares from %s\n", 2 * BGV_K, p), 0;
+	}
+	/* the key itself, as party 0's input: readable by the owner only */
 	snprintf(p, sizeof(p), "%s/Player-Data/Input-P0-0", work);
-	FILE *f = fopen(p, "w");
-	if (!f) return fprintf(stderr, "cannot write %s\n", p), 0;
+	int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	FILE *f = fd >= 0 && fchmod(fd, 0600) == 0 ? fdopen(fd, "w") : NULL;
+	if (!f) {
+		if (fd >= 0) close(fd);
+		io_free_secret_polys(sh0, n0);
+		io_free_secret_polys(sh1, n1);
+		return fprintf(stderr, "cannot write %s\n", p), 0;
+	}
 	for (int i = 0; i < 2 * BGV_K; i++) {
 		for (slong c = 0; c < RING_N; c++) {
 			uint64_t a = nmod_poly_get_coeff_ui(&sh0[i], c);
@@ -113,8 +127,9 @@ static int put_secret(const char *dir, const char *work) {
 		}
 		fprintf(f, "\n");
 	}
-	fclose(f);
-	return 1;
+	io_free_secret_polys(sh0, n0);
+	io_free_secret_polys(sh1, n1);
+	return fclose(f) == 0;
 }
 
 static int prepare(const char *dir, const char *work) {
