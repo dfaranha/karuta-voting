@@ -633,11 +633,11 @@ static void hash_H1(uint8_t H1[32], const uint8_t H0[32],
 	SHA256Result(&sha, H1);
 }
 
-static void hash_batch(uint8_t Hb[32], const uint8_t H1[32],
-		const shuffle_proof_t *pf, int b) {
+/* H2 binds H1 and v_1 .. v_(tau-1), once; each batch's seed is H(H2, b),
+ * so the transcript is hashed in linear time. */
+static void hash_H2(uint8_t H2[32], const uint8_t H1[32],
+		const shuffle_proof_t *pf) {
 	SHA256Context sha;
-	uint8_t bb[4] = { (uint8_t) b, (uint8_t) (b >> 8), (uint8_t) (b >> 16),
-		(uint8_t) (b >> 24) };
 
 	SHA256Reset(&sha);
 	SHA256Input(&sha, (const uint8_t *) "karuta/shuffle/H2", 17);
@@ -645,6 +645,17 @@ static void hash_batch(uint8_t Hb[32], const uint8_t H1[32],
 	for (int j = 1; j < pf->tau; j++) {
 		hash_nmod(&sha, pf->v[j]);
 	}
+	SHA256Result(&sha, H2);
+}
+
+static void hash_batch(uint8_t Hb[32], const uint8_t H2[32], int b) {
+	SHA256Context sha;
+	uint8_t bb[4] = { (uint8_t) b, (uint8_t) (b >> 8), (uint8_t) (b >> 16),
+		(uint8_t) (b >> 24) };
+
+	SHA256Reset(&sha);
+	SHA256Input(&sha, (const uint8_t *) "karuta/shuffle/Hb", 17);
+	SHA256Input(&sha, H2, 32);
 	SHA256Input(&sha, bb, 4);
 	SHA256Result(&sha, Hb);
 }
@@ -746,7 +757,7 @@ int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 	nmod_poly_t *theta = malloc((tau + 1) * sizeof(nmod_poly_t));
 	nmod_poly_t *D = malloc(tau * sizeof(nmod_poly_t));
 	nmod_poly_t g, t, prod, inv;
-	uint8_t H0[32], H1[32], seed[32];
+	uint8_t H0[32], H1[32], H2[32], seed[32];
 	chal_t ch;
 
 	ring_init(g);
@@ -856,6 +867,7 @@ int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 	}
 
 	T_LAP(T_V);
+	hash_H2(H2, H1, pf);
 	/* One LNP proof per batch. */
 	for (int b = 0; b < nb; b++) {
 		batch_stmt_t st;
@@ -868,7 +880,7 @@ int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 		unpack(lb.tA2, blk(tA2, b, N_TA), N_TA);
 		unpack(lb.tB, blk(pf->tB, b, N_TB), N_TB);
 		T_LAP(T_STMT);
-		hash_batch(Hb, H1, pf, b);
+		hash_batch(Hb, H2, b);
 		randombytes(seed, sizeof(seed));
 		lnp_tbox_prove(Hb, lb.tB, lb.h, lb.c, lb.z1, lb.z21, lb.hint, lb.z3,
 				lb.z4, lb.s1, lb.m, lb.s2, lb.tA2, A1, A2prime, Bprime,
@@ -905,7 +917,7 @@ int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 
 int shuffle_verify(const bgv_ct_t *out, const shuffle_proof_t *pf,
 		const bgv_ct_t *in, int tau, const bgv_pk_t *pk) {
-	uint8_t H0[32], H1[32];
+	uint8_t H0[32], H1[32], H2[32];
 	chal_t ch;
 	/* the sizes are the verifier's: a proof with fewer batches would leave
 	 * outputs unchecked, one with more would read past the statement */
@@ -927,6 +939,7 @@ int shuffle_verify(const bgv_ct_t *out, const shuffle_proof_t *pf,
 	if (tau & 1) {
 		nmod_poly_neg(pf->v[tau], pf->v[tau]);
 	}
+	hash_H2(H2, H1, pf);
 	T_LAP(T_V_CHAL);
 	for (int b = 0; b < pf->nb && ok; b++) {
 		batch_stmt_t st;
@@ -938,7 +951,7 @@ int shuffle_verify(const bgv_ct_t *out, const shuffle_proof_t *pf,
 		batch_alloc(&lb);
 		batch_get(&lb, pf, b);
 		T_LAP(T_V_STMT);
-		hash_batch(Hb, H1, pf, b);
+		hash_batch(Hb, H2, b);
 		ok = lnp_tbox_verify(Hb, lb.h, lb.c, lb.z1, lb.z21, lb.hint, lb.z3,
 				lb.z4, lb.tA1, lb.tB, A1, A2prime, Bprime, st.R2, st.r1,
 				st.r0, SHUFFLE_NEQ, NULL, NULL, NULL, 0, st.Es, st.Em, st.v,
