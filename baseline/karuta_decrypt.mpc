@@ -4,19 +4,21 @@
 # rather than from src/mpc/:
 #
 #   per ciphertext: [x_q] = c2 - <[s], c1>; Pi*_ModConv with conversion pairs
-#   r' = 3u + d (u from 36 bits, accepted iff r' < q); then Pi_TShort with
-#   uniform masks y from bits, ternary r, W = M y, t = Com(W; r) opened,
-#   z = y + c w, and CheckBound by bit-shared masks: x = z + S opened as
-#   c' = x + mask, and x in [lo, hi) iff mask in (c' - hi, c' - lo] mod q,
-#   two 37-bit comparisons per coefficient (log-depth tree), AND by a random
+#   r' = 3u + d (u from 37 bits, accepted iff r' < q);
+#   per batch of W_D = 4 ciphertexts: Pi_TShort with uniform masks y from
+#   bits, ternary r, Y = M y, t = Com(Y; r) opened, z = y + c w, and
+#   CheckBound by bit-shared masks: x = z + S opened as c' = x + mask, and
+#   x in [lo, hi) iff mask in (c' - hi, c' - lo] mod q, two 38-bit
+#   comparisons per coefficient (log-depth tree), AND by a random
 #   combination; on acceptance z and r are opened.
 #
 # Plain MP-SPDZ style: no fast path, no node sharing, no zero skipping; the
 # protocol, preprocessing and openings are MP-SPDZ's (malicious Shamir with
 # abort). The challenge c comes from opened randomness, not the Fiat-Shamir
-# hash (baseline-io checks the proof against the printed t and c).
+# hash (baseline-io checks the proof against the printed t and c). The
+# number of ciphertexts must be a multiple of W_D.
 #
-# Compile: compile.py -P 137438952901 karuta_decrypt <max ciphertexts>
+# Compile: compile.py -P 274877906629 karuta_decrypt <max ciphertexts>
 # Inputs (baseline-io prepare): Programs/Public-Input/karuta_decrypt and
 # Player-Data/Input-P0-0 (the secret key, from party 0).
 
@@ -33,14 +35,11 @@ pkA = [[read_poly() for j in range(K)] for i in range(K)]
 pkb = [read_poly() for i in range(K)]
 ka = [read_poly() for k in range(M0 - 1)]
 kA = [[read_poly() for k in range(M0 - 1 - ROWS)] for i in range(ROWS)]
-ct1 = [[cint.Array(N) for j in range(K)] for c in range(MAXCT)]
-ct2 = [cint.Array(N) for c in range(MAXCT)]
-for c in range(MAXCT):
-    @if_(regint(c) < nct)
-    def _():
-        for j in range(K):
-            ct1[c][j].assign(read_poly())
-        ct2[c].assign(read_poly())
+# the ciphertexts, flat: ciphertext c at (K + 1) N c, c1 then c2
+CT = cint.Array((K + 1) * N * MAXCT)
+@for_range(nct * (K + 1))
+def _(i):
+    CT.assign(read_poly().get_vector(), i * N)
 
 # the secret key, from party 0
 sk_s = [sint.Array(N) for j in range(K)]
@@ -54,63 +53,38 @@ S, LO, HI = tshort_bounds(bk, bc)
 
 attempts = MemValue(regint(0))
 
-@for_range(nct)
-def _(k):
-    # [x_q] = c2 - <[s], c1>
-    xq = sint.Array(N)
-    acc = sint.Array(N)
-    acc.assign(ct2[0].get_vector() * 0 + 0)
-    xq.assign(sint(0, size=N))
-    for c in range(MAXCT):
-        @if_(k == c)
-        def _():
-            v = sint(0, size=N) + ct2[c].get_vector()
-            for j in range(K):
-                v = v - rmul(ct1[c][j], sk_s[j]).get_vector()
-            xq.assign(v)
-    xp = cint.Array(N)
-    print_ln('PROGRESS ciphertext %s: x_q computed', k)
-    modconv(xq, xp, bdec)
-    print_ln('XP %s %s', k, xp.get_vector())
+@for_range(nct // WD)
+def _(bb):
+    c1s = []
+    E = []
+    for b in range(WD):
+        k = bb * WD + b
+        c1 = [poly_at(CT, k * (K + 1) * N + j * N) for j in range(K)]
+        c2 = poly_at(CT, k * (K + 1) * N + K * N)
+        c1s.append(c1)
+        # [x_q] = c2 - <[s], c1>
+        xq = sint.Array(N)
+        v = sint(0, size=N) + c2.get_vector()
+        for j in range(K):
+            v = v - rmul(c1[j], sk_s[j]).get_vector()
+        xq.assign(v)
+        xp = cint.Array(N)
+        print_ln('PROGRESS ciphertext %s: x_q computed', k)
+        modconv(xq, xp, bdec)
+        print_ln('XP %s %s', k, xp.get_vector())
+        # its quotient E = (x_q - x_p) / p
+        Eb = sint.Array(N)
+        Eb.assign((xq.get_vector() - xp.get_vector()) * INV3)
+        E.append(Eb)
 
-    # witness w = (s, eps, E), E = (x_q - x_p) / p
-    w = [sk_s[0], sk_s[1], sk_e[0], sk_e[1], sint.Array(N)]
-    w[4].assign((xq.get_vector() - xp.get_vector()) * INV3)
+    # witness w = (s, eps, E^(0..WD-1))
+    w = [sk_s[0], sk_s[1], sk_e[0], sk_e[1]] + E
 
     @do_while
     def _():
         attempts.iadd(1)
-        y = [sint.Array(N) for i in range(5)]
-        for i in range(4):
-            y[i].assign(uniform_pow2(LGK, N))
-        y[4].assign(uniform_pow2(LGC, N))
-        r = [sint.Array(N) for i in range(M0)]
-        for i in range(M0):
-            r[i].assign(sint.get_random_bit(size=N) - sint.get_random_bit(size=N))
-        # W = M y; t = Com(W; r)
-        W = [sint.Array(N) for i in range(ROWS)]
-        for c in range(MAXCT):
-            @if_(k == c)
-            def _():
-                for i in range(K):
-                    v = y[K + i].get_vector() * P
-                    for j in range(K):
-                        v = v + rmul(pkA[i][j], y[j]).get_vector()
-                    W[i].assign(v)
-                v = y[2 * K].get_vector() * P
-                for j in range(K):
-                    v = v + rmul(ct1[c][j], y[j]).get_vector()
-                W[K].assign(v)
-        t = [cint.Array(N) for i in range(1 + ROWS)]
-        v = r[0].get_vector()
-        for kk in range(M0 - 1):
-            v = v + rmul(ka[kk], r[1 + kk]).get_vector()
-        t[0].assign(v.reveal())
-        for i in range(ROWS):
-            v = r[1 + i].get_vector() + W[i].get_vector()
-            for kk in range(M0 - 1 - ROWS):
-                v = v + rmul(kA[i][kk], r[1 + ROWS + kk]).get_vector()
-            t[1 + i].assign(v.reveal())
+        y, r = sample_yr()
+        t = commit_y(y, r, pkA, c1s, ka, kA)
         # challenge from opened randomness: OMEGA pairs (c_i, c_(N-i)) = (s, -s)
         ch = cint.Array(N)
         ch.assign_all(0)
@@ -137,21 +111,20 @@ def _(k):
             return got < OMEGA
         # z = y + c w
         z = sint.Array(NW)
-        for i in range(5):
+        for i in range(2 * K + WD):
             z.assign(y[i].get_vector() + rmul(ch, w[i]).get_vector(), i * N)
-        print_ln('PROGRESS ciphertext %s attempt %s: t opened, checking the bound', k, attempts.read())
+        print_ln('PROGRESS batch %s attempt %s: t opened, checking the bound', bb, attempts.read())
         acc_ok = check_bound(z, S.get_vector(), LO.get_vector(), HI.get_vector())
-        print_ln('PROGRESS ciphertext %s attempt %s: accepted %s', k, attempts.read(), acc_ok)
+        print_ln('PROGRESS batch %s attempt %s: accepted %s', bb, attempts.read(), acc_ok)
         @if_(acc_ok)
         def _():
-            print_ln('C %s %s', k, ch.get_vector())
+            print_ln('C %s %s', bb, ch.get_vector())
             for i in range(1 + ROWS):
-                print_ln('T %s %s', k * 8 + i, t[i].get_vector())
-            zo = z.get_vector().reveal()
-            for i in range(5):
-                print_ln('Z %s %s', k * 8 + i, z.get_vector(i * N, N).reveal())
+                print_ln('T %s %s', bb * PB + i, t[i].get_vector())
+            for i in range(2 * K + WD):
+                print_ln('Z %s %s', bb * PB + i, z.get_vector(i * N, N).reveal())
             for i in range(M0):
-                print_ln('R %s %s', k * 8 + i, r[i].get_vector().reveal())
+                print_ln('R %s %s', bb * PB + i, r[i].get_vector().reveal())
         return 1 - acc_ok
 
 print_ln('ATTEMPTS %s', attempts.read())

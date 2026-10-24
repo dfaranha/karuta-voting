@@ -3,9 +3,9 @@
 # scripts/e2e.sh: baseline-fs.sh [dir = build/election] [port = 15200].
 # Unlike baseline.sh's single program (challenge from opened randomness), each
 # proof is split at the hash: karuta_fs_decrypt (all plaintexts, keeping the
-# key and the quotients in MP-SPDZ's persistence), then per ciphertext and
-# attempt karuta_fs_commit (t opened), baseline-io fs-challenge
-# (c = H(pk, ct, x_p, t)) and karuta_fs_respond (CheckBound; z and r opened on
+# key and the quotients in MP-SPDZ's persistence), then per batch of W_D = 4
+# ciphertexts and attempt karuta_fs_commit (t opened), baseline-io fs-challenge
+# (c = H(pk, ciphertexts, plaintexts, t)) and karuta_fs_respond (CheckBound; z and r opened on
 # acceptance). The proofs are then verified in full with tshort_verify.
 # Each phase is a separate run of malicious-shamir-party.x (4 parties,
 # threshold 1, TLS, security with abort); the totals add them up.
@@ -21,7 +21,7 @@ cd "$work"
 [ -e Player-Data/P3.pem ] || bash "$spdz/Scripts/setup-ssl.sh" 4 Player-Data > ssl.log 2>&1
 cp "$root"/baseline/*.mpc "$root/baseline/karuta_common.py" Programs/Source/
 for prog in karuta_fs_decrypt karuta_fs_commit karuta_fs_respond; do
-    python3 "$spdz/compile.py" -P 137438952901 $prog > compile-$prog.log 2>&1
+    python3 "$spdz/compile.py" -P 274877906629 $prog > compile-$prog.log 2>&1
 done
 rm -rf Persistence proofs.txt
 : > runs.txt
@@ -41,7 +41,7 @@ run() {
 nct=$("$io" fs-prep "$dir" "$work")
 run karuta_fs_decrypt decrypt.txt
 attempts=0
-for ((k = 0; k < nct; k++)); do
+for ((k = 0; k < nct / 4; k++)); do
     while :; do
         attempts=$((attempts + 1))
         "$io" fs-commit "$dir" "$work" $k

@@ -8,18 +8,20 @@ from Compiler.library import for_range, do_while, if_, if_e, else_, print_ln, pu
 N = 1024
 K = 2
 P = 3
-Q = 137438952901
-QB = 37
-UB = 36
+Q = 274877906629            # 2^38 - 315 (the 2026-10-24 draft)
+QB = 38
+UB = 37                     # bits of u in the pairs r' = 3 u + d
 HALF = Q // 2
 M3 = Q // 3                 # q = 3 m + 1
-LGK, LGC = 18, 31           # B'_K = 2^18, B'_C = 2^31
-OMEGA = 21
-M0 = 7
-ROWS = 3
+LGK, LGC = 18, 33           # B'_K = 2^18, B'_C = 2^33
+OMEGA = 20
+M0 = 10
+WD = 4                      # ciphertexts per Pi_TShort proof (W_D)
+ROWS = K + WD               # message rows n_Y of the commitment to Y
 INV3 = pow(3, Q - 2, Q)
-NW = (2 * K + 1) * N          # coefficients of z = (s, eps, E)
+NW = (2 * K + WD) * N         # coefficients of z = (s, eps, E^(0..WD-1))
 NK = 2 * K * N                # the key block
+PB = 16                       # proof line index stride per batch: T, Z, R b * PB + i
 
 def read_poly():
     a = cint.Array(N)
@@ -198,9 +200,7 @@ def check_bound(z, S, lo, hi):
 
 def tshort_bounds(bk, bc):
     """ x = z + B' + T in [2T, 2B'): the shift S and the bounds, per
-    coefficient of z = (key block, quotient block) """
-    NW = (2 * K + 1) * N
-    NK = 2 * K * N
+    coefficient of z = (key block, quotient blocks of the batch) """
     S = cint.Array(NW)
     LO = cint.Array(NW)
     HI = cint.Array(NW)
@@ -218,6 +218,49 @@ def tshort_bounds(bk, bc):
             S[i] = cint(regint(1 << LGC) + TC)
             LO[i] = cint(2 * TC)
             HI[i] = cint(1 << (LGC + 1))
-
-
     return S, LO, HI
+
+def poly_at(flat, base):
+    """ the N coefficients of flat[base : base + N] as a cint Array """
+    a = cint.Array(N)
+    a.assign(flat.get_vector(base, N))
+    return a
+
+def commit_y(y, r, pkA, c1s, ka, kA):
+    """ Y = M y for a batch (c1s: the WD ciphertexts' c1, each a list of K
+    polynomials), then t = Com(Y; r), opened: a list of 1 + ROWS cint Arrays """
+    Y = []
+    for i in range(K):
+        v = y[K + i].get_vector() * P
+        for j in range(K):
+            v = v + rmul(pkA[i][j], y[j]).get_vector()
+        Y.append(v)
+    for b in range(WD):
+        v = y[2 * K + b].get_vector() * P
+        for j in range(K):
+            v = v + rmul(c1s[b][j], y[j]).get_vector()
+        Y.append(v)
+    t = [cint.Array(N) for i in range(1 + ROWS)]
+    v = r[0].get_vector()
+    for kk in range(M0 - 1):
+        v = v + rmul(ka[kk], r[1 + kk]).get_vector()
+    t[0].assign(v.reveal())
+    for i in range(ROWS):
+        v = r[1 + i].get_vector() + Y[i]
+        for kk in range(M0 - 1 - ROWS):
+            v = v + rmul(kA[i][kk], r[1 + ROWS + kk]).get_vector()
+        t[1 + i].assign(v.reveal())
+    return t
+
+def sample_yr():
+    """ the masks: y (key blocks from LGK + 1 bits, quotient blocks from
+    LGC + 1 bits) and ternary r """
+    y = [sint.Array(N) for i in range(2 * K + WD)]
+    for i in range(2 * K):
+        y[i].assign(uniform_pow2(LGK, N))
+    for b in range(WD):
+        y[2 * K + b].assign(uniform_pow2(LGC, N))
+    r = [sint.Array(N) for i in range(M0)]
+    for i in range(M0):
+        r[i].assign(sint.get_random_bit(size=N) - sint.get_random_bit(size=N))
+    return y, r

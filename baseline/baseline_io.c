@@ -21,13 +21,18 @@
  * splits each proof at the hash, which baseline-io computes in between:
  *
  *   baseline-io fs-prep <dir> <work>         karuta_fs_decrypt's inputs
- *   baseline-io fs-commit <dir> <work> <k>   karuta_fs_commit's, ciphertext k
- *   baseline-io fs-challenge <dir> <work> <k> <decrypt out> <commit out>
- *       c = H(pk, ct_k, x_p, t) as tshort_challenge computes it: printed as a
- *       C line, and written as karuta_fs_respond's input
+ *   baseline-io fs-commit <dir> <work> <b>   karuta_fs_commit's, batch b
+ *   baseline-io fs-challenge <dir> <work> <b> <decrypt out> <commit out>
+ *       c = H(pk, ciphertexts, plaintexts, t) of batch b as tshort_challenge
+ *       computes it: printed as a C line, and written as karuta_fs_respond's
+ *       input
  *   baseline-io fs-check <dir> <decrypt out> <proofs>
  *       as check, but every proof is checked in full with tshort_verify
  *       (the challenge must be the hash), from the C, T, Z and R lines
+ *
+ * Proofs are per batch b of W_D = TS_WD ciphertexts, W_D b .. W_D b + W_D - 1
+ * (the number of ciphertexts must be a multiple of W_D); the lines of batch
+ * b's proof are C b and T, Z, R PB b + i.
  */
 
 #include <stdio.h>
@@ -38,6 +43,8 @@
 #include "ring.h"
 #include "bgv.h"
 #include "tshort.h"
+
+#define PB 	16	/* proof line index stride per batch */
 #include "io.h"
 
 static void put_poly(FILE *f, const nmod_poly_t a) {
@@ -152,17 +159,19 @@ static int fs_prep(const char *dir, const char *work) {
 	return 0;
 }
 
-static int fs_commit(const char *dir, const char *work, int k) {
+static int fs_commit(const char *dir, const char *work, int bb) {
 	election_t e;
 	if (!load(&e, dir)) return 1;
-	if (k < 0 || k >= e.ncts) return fprintf(stderr, "no ciphertext %d\n", k), 1;
+	if (e.ncts % TS_WD != 0) return fprintf(stderr, "%d ciphertexts: not a multiple of %d\n", e.ncts, TS_WD), 1;
+	if (bb < 0 || bb >= e.ncts / TS_WD) return fprintf(stderr, "no batch %d\n", bb), 1;
 	FILE *f = public_input(work, "karuta_fs_commit");
 	if (!f) return 1;
-	fprintf(f, "%d %d\n", k, e.ncts);
+	fprintf(f, "%d %d\n", bb, e.ncts);
 	for (int i = 0; i < BGV_K; i++)
 		for (int j = 0; j < BGV_K; j++) put_poly(f, e.pk.A[i][j]);
 	put_key(f);
-	for (int j = 0; j < BGV_K; j++) put_poly(f, e.cts[k].c1[j]);
+	for (int b = 0; b < TS_WD; b++)
+		for (int j = 0; j < BGV_K; j++) put_poly(f, e.cts[bb * TS_WD + b].c1[j]);
 	fclose(f);
 	return 0;
 }
@@ -198,30 +207,35 @@ static int cmp_poly(const void *x, const void *y) {
 	return 0;
 }
 
-static int fs_challenge(const char *dir, const char *work, int k,
+static int fs_challenge(const char *dir, const char *work, int bb,
 		const char *dout, const char *cout) {
 	election_t e;
 	if (!load(&e, dir)) return 1;
-	if (k < 0 || k >= e.ncts) return fprintf(stderr, "no ciphertext %d\n", k), 1;
-	nmod_poly_t xp, c, t[1 + TS_ROWS];
-	ring_init(xp);
+	if (e.ncts % TS_WD != 0 || bb < 0 || bb >= e.ncts / TS_WD)
+		return fprintf(stderr, "no batch %d\n", bb), 1;
+	nmod_poly_struct xps[TS_WD];
+	nmod_poly_t c, t[1 + TS_ROWS];
 	ring_init(c);
+	for (int b = 0; b < TS_WD; b++) ring_init(&xps[b]);
 	for (int i = 0; i <= TS_ROWS; i++) ring_init(t[i]);
-	FILE *f = fopen(dout, "r");
-	int ok = f && read_poly(f, "XP", k, xp);
+	int ok = 1;
+	for (int b = 0; b < TS_WD && ok; b++) {
+		FILE *f = fopen(dout, "r");
+		ok = f && read_poly(f, "XP", bb * TS_WD + b, &xps[b]);
+		if (f) fclose(f);
+	}
+	FILE *f = fopen(cout, "r");
+	for (int i = 0; i <= TS_ROWS && ok; i++) ok = f && read_poly(f, "T", bb * PB + i, t[i]);
 	if (f) fclose(f);
-	f = fopen(cout, "r");
-	for (int i = 0; i <= TS_ROWS && ok; i++) ok = read_poly(f, "T", k * 8 + i, t[i]);
-	if (f) fclose(f);
-	if (!ok) return fprintf(stderr, "fs-challenge: x_p or t of %d missing\n", k), 1;
-	tshort_challenge(c, &e.pk, &e.cts[k], xp, t);
+	if (!ok) return fprintf(stderr, "fs-challenge: x_p or t of batch %d missing\n", bb), 1;
+	tshort_challenge(c, &e.pk, &e.cts[bb * TS_WD], xps, TS_WD, t);
 	f = public_input(work, "karuta_fs_respond");
 	if (!f) return 1;
-	fprintf(f, "%d %d %lu %lu\n", k, e.ncts, (unsigned long) tshort_bk(),
+	fprintf(f, "%d %d %lu %lu\n", bb, e.ncts, (unsigned long) tshort_bk(),
 			(unsigned long) tshort_bc());
 	put_poly(f, c);
 	fclose(f);
-	printf("C %d ", k);
+	printf("C %d ", bb);
 	put_poly(stdout, c);
 	return 0;
 }
@@ -239,34 +253,40 @@ static int check(const char *dir, const char *dout, const char *out, int fs) {
 	if (!io_read_pk(p, &pk)) return fprintf(stderr, "cannot read %s\n", p), 1;
 	snprintf(p, sizeof(p), "%s/mixed.bin", dir);
 	if (!io_read_cts(p, &cts, &ncts)) return fprintf(stderr, "cannot read %s\n", p), 1;
+	if (ncts % TS_WD != 0) return fprintf(stderr, "%d ciphertexts: not a multiple of %d\n", ncts, TS_WD), 1;
 	nmod_poly_struct *xps = malloc(sizeof(nmod_poly_struct) * ncts);
 	for (int k = 0; k < ncts; k++) {
 		FILE *f = fopen(dout, "r");
 		if (!f) return fprintf(stderr, "cannot read %s\n", dout), 1;
 		ring_init(&xps[k]);
-		int ok = read_poly(f, "XP", k, &xps[k]);
+		if (!read_poly(f, "XP", k, &xps[k])) bad++, fprintf(stderr, "ciphertext %d: PLAINTEXT MISSING\n", k);
 		fclose(f);
-		f = fopen(out, "r");
+	}
+	for (int bb = 0; bb < ncts / TS_WD; bb++) {
+		FILE *f = fopen(out, "r");
 		if (!f) return fprintf(stderr, "cannot read %s\n", out), 1;
 		tshort_proof_t pf;
 		nmod_poly_t t[1 + TS_ROWS];
 		tshort_proof_init(&pf);
+		pf.nb = TS_WD;
 		for (int i = 0; i <= TS_ROWS; i++) ring_init(t[i]);
-		ok = ok && read_poly(f, "C", k, pf.c);
-		for (int i = 0; i <= TS_ROWS && ok; i++) ok = read_poly(f, "T", k * 8 + i, t[i]);
-		for (int i = 0; i < TS_LW && ok; i++) ok = read_poly(f, "Z", k * 8 + i, pf.z[i]);
-		for (int i = 0; i < TS_M0 && ok; i++) ok = read_poly(f, "R", k * 8 + i, pf.r[i]);
+		int ok = read_poly(f, "C", bb, pf.c);
+		for (int i = 0; i <= TS_ROWS && ok; i++) ok = read_poly(f, "T", bb * PB + i, t[i]);
+		for (int i = 0; i < TS_LK + TS_WD && ok; i++) ok = read_poly(f, "Z", bb * PB + i, pf.z[i]);
+		for (int i = 0; i < TS_M0 && ok; i++) ok = read_poly(f, "R", bb * PB + i, pf.r[i]);
 		fclose(f);
-		const int v = ok && (fs ? tshort_verify(&pf, &pk, &cts[k], &xps[k])
-				: tshort_check_with_t(&pf, &pk, &cts[k], &xps[k], t));
+		const bgv_ct_t *bc = &cts[bb * TS_WD];
+		const nmod_poly_struct *bx = &xps[bb * TS_WD];
+		const int v = ok && (fs ? tshort_verify(&pf, &pk, bc, bx)
+				: tshort_check_with_t(&pf, &pk, bc, bx, t));
 		if (!v) {
 			bad++;
-			fprintf(stderr, "ciphertext %d: %s\n", k, ok ? "PROOF REJECTED" : "OUTPUT MISSING");
+			fprintf(stderr, "batch %d: %s\n", bb, ok ? "PROOF REJECTED" : "OUTPUT MISSING");
 		}
 		tshort_proof_clear(&pf);
 		for (int i = 0; i <= TS_ROWS; i++) ring_clear(t[i]);
 	}
-	printf("baseline: %d proofs (%s) %s\n", ncts, fs
+	printf("baseline: %d proofs for %d ciphertexts (%s) %s\n", ncts / TS_WD, ncts, fs
 			? "verified in full, the challenge being the Fiat-Shamir hash"
 			: "ranges and t = Com(M z - c nu; r)", bad ? "WITH FAILURES" : "all hold");
 

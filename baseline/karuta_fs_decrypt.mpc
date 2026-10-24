@@ -4,7 +4,7 @@
 # persistence for the proofs, at
 #
 #   [0, 4N): (s_0, s_1, eps_0, eps_1);  4N + k N: E_k;
-#   4N + nct N: the current attempt's (y, r) (karuta_fs_commit).
+#   4N + nct N: the current attempt's (y, r) for one batch (karuta_fs_commit).
 #
 # Public input (baseline-io fs-prep): nct bdec, then the ciphertexts.
 
