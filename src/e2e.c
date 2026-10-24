@@ -10,7 +10,12 @@
  *       Pi_Ballot proof, which the bulletin board verifies; then XI1 mix
  *       servers in turn shuffle the batch with a Pi_Shuffle proof, each
  *       verified before the next server runs. Reads <dir>/pk.bin; writes
- *       the bulletin board: <dir>/ballots.bin and ballot-proofs.bin, then
+ *       the bulletin board: <dir>/election.bin (the election's identifier,
+ *       random), credentials.bin (each voter's credential, here a stand-in
+ *       derived from the voter's index; a deployment would use the voter's
+ *       identity or a pseudonymous credential), ballots.bin and
+ *       ballot-proofs.bin (each proof bound to the election and the voter's
+ *       credential, see ballot_context), then
  *       per server s = 1 .. XI1 its output mix-<s>.bin and proof
  *       shuffle-<s>.bin, and mixed.bin (the last output, for the trustees);
  *       and, as a test oracle only, <dir>/votes.bin (the votes in the order
@@ -18,7 +23,8 @@
  *
  *   e2e verify <dir> <tau>
  *       Verifies the bulletin board from the files alone, as anyone (and
- *       every trustee, before decrypting) would: every ballot proof, every
+ *       every trustee, before decrypting) would: every ballot proof, under
+ *       the election's identifier and its voter's credential, every
  *       shuffle proof in the chain from ballots.bin, and that mixed.bin is
  *       the last server's output.
  *
@@ -44,6 +50,7 @@
 #include "tshort.h"
 #include "io.h"
 #include "fastrandombytes.h"
+#include "sha.h"
 
 static const char *dir, *tally_name = "tally.bin", *dproof_name = NULL;
 static int tau, ncand = 8, status = 0;
@@ -56,6 +63,48 @@ static double now(void) {
 
 static void path(char *buf, size_t len, const char *name) {
 	snprintf(buf, len, "%s/%s", dir, name);
+}
+
+/* The election's identifier and the voters' credentials, 32 bytes each, as
+ * words on file (4 words each). */
+#define ID_WORDS 4
+
+/* A stand-in for voter k's credential. */
+static void test_credential(uint8_t cred[32], int k) {
+	SHA256Context sha;
+	uint8_t kb[4] = { (uint8_t) k, (uint8_t) (k >> 8), (uint8_t) (k >> 16),
+		(uint8_t) (k >> 24) };
+	SHA256Reset(&sha);
+	SHA256Input(&sha, (const uint8_t *) "karuta/test/voter", 17);
+	SHA256Input(&sha, kb, 4);
+	SHA256Result(&sha, cred);
+}
+
+/* Write (or read) n identifiers of 32 bytes to (from) <dir>/<name>. */
+static int write_ids(const char *name, const uint8_t (*ids)[32], int n) {
+	char p[4096];
+	path(p, sizeof(p), name);
+	FILE *f = io_create_words(p, (uint64_t) n * ID_WORDS);
+	int ok = f != NULL;
+	for (int k = 0; k < n && ok; k++) {
+		int64_t w[ID_WORDS];
+		memcpy(w, ids[k], 32);
+		ok = io_put_words(f, w, ID_WORDS);
+	}
+	return io_close_words(f, ok);
+}
+
+static int read_ids(const char *name, uint8_t (*ids)[32], int n) {
+	char p[4096];
+	path(p, sizeof(p), name);
+	FILE *f = io_open_words(p, (uint64_t) n * ID_WORDS);
+	int ok = f != NULL;
+	for (int k = 0; k < n && ok; k++) {
+		int64_t w[ID_WORDS];
+		ok = io_get_words(f, w, ID_WORDS);
+		memcpy(ids[k], w, 32);
+	}
+	return io_close_words(f, ok);
 }
 
 static void *cast(void *arg) {
@@ -82,8 +131,17 @@ static void *cast(void *arg) {
 	ballots = malloc(sizeof(bgv_ct_t) * tau);
 	out = malloc(sizeof(bgv_ct_t) * tau);
 
-	/* voters: a candidate each, encrypted and proven; the board verifies
-	 * and publishes */
+	/* the election's identifier and the voters' credentials, published */
+	uint8_t eid[1][32], (*creds)[32] = malloc(sizeof(*creds) * tau), ctx[BALLOT_CTX_BYTES];
+	fastrandombytes(eid[0], 32);
+	for (int k = 0; k < tau; k++) {
+		test_credential(creds[k], k);
+	}
+	ok &= write_ids("election.bin", (const uint8_t (*)[32]) eid, 1);
+	ok &= write_ids("credentials.bin", (const uint8_t (*)[32]) creds, tau);
+
+	/* voters: a candidate each, encrypted and proven under the election and
+	 * their credential; the board verifies and publishes */
 	ballot_proof_t *bp = ballot_proof_new();
 	path(p, sizeof(p), "ballot-proofs.bin");
 	FILE *fb = io_create_words(p, (uint64_t) tau * ballot_proof_words());
@@ -97,16 +155,18 @@ static void *cast(void *arg) {
 		nmod_poly_set_coeff_ui(&votes[k], r % ncand, 1);
 		bgv_rand_sample(&e, NULL);
 		t0 = now();
+		ballot_context(ctx, eid[0], 32, creds[k], 32);
 		bgv_encrypt(&ballots[k], &pk, &votes[k], &e);
-		ok &= ballot_prove(bp, &ballots[k], &pk, &votes[k], &e);
+		ok &= ballot_prove(bp, ctx, &ballots[k], &pk, &votes[k], &e);
 		t_bp += now() - t0;
 		t0 = now();
-		ok &= ballot_verify(bp, &ballots[k], &pk);
+		ok &= ballot_verify(bp, ctx, &ballots[k], &pk);
 		t_bv += now() - t0;
 		ok = ok && fb && ballot_proof_write(fb, bp);
 	}
 	ok &= io_close_words(fb, ok);
 	ballot_proof_free(bp);
+	free(creds);
 	printf("voters: %d ballots, %s; per ballot: encrypt and prove %.3f s, "
 			"verify %.3f s; ciphertext %zu bytes, proof %zu bytes\n", tau,
 			ok ? "all proofs verify" : "A BALLOT PROOF FAILED", t_bp / tau,
@@ -186,18 +246,22 @@ static void *verify(void *arg) {
 		fprintf(stderr, "e2e: cannot read pk.bin, or %d ballots from ballots.bin\n", tau);
 	}
 
-	/* every ballot proof */
+	/* every ballot proof, under the election and its voter's credential */
 	if (ok) {
+		uint8_t eid[1][32], (*creds)[32] = malloc(sizeof(*creds) * tau), ctx[BALLOT_CTX_BYTES];
 		ballot_proof_t *bp = ballot_proof_new();
+		ok = read_ids("election.bin", eid, 1) && read_ids("credentials.bin", creds, tau);
 		path(p, sizeof(p), "ballot-proofs.bin");
-		FILE *f = io_open_words(p, (uint64_t) tau * ballot_proof_words());
+		FILE *f = ok ? io_open_words(p, (uint64_t) tau * ballot_proof_words()) : NULL;
 		ok = f != NULL;
 		for (int k = 0; k < tau && ok; k++) {
 			ok = ballot_proof_read(f, bp);
-			if (ok && !ballot_verify(bp, &in[k], &pk)) nbad++;
+			ballot_context(ctx, eid[0], 32, creds[k], 32);
+			if (ok && !ballot_verify(bp, ctx, &in[k], &pk)) nbad++;
 		}
 		ok = io_close_words(f, ok);
 		ballot_proof_free(bp);
+		free(creds);
 		printf("board: %d ballot proofs %s\n", tau, !ok ? "MISSING OR MALFORMED"
 				: nbad ? "WITH FAILURES" : "verify");
 		ok = ok && !nbad;

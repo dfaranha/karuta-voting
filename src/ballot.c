@@ -165,12 +165,13 @@ static void stmt_clear(ballot_stmt_t *st) {
 	polymat_free(st->Esv);
 }
 
-static void hash_ballot(uint8_t H[32], const bgv_pk_t *pk, const bgv_ct_t *c,
-		polyvec_t tA1) {
+static void hash_ballot(uint8_t H[32], const uint8_t ctx[BALLOT_CTX_BYTES],
+		const bgv_pk_t *pk, const bgv_ct_t *c, polyvec_t tA1) {
 	SHA256Context sha;
 
 	SHA256Reset(&sha);
 	SHA256Input(&sha, (const uint8_t *) "karuta/ballot", 13);
+	SHA256Input(&sha, ctx, BALLOT_CTX_BYTES);
 	hash_pk(&sha, pk);
 	hash_ct(&sha, c);
 	hash_lazer(&sha, tA1, PARAMS->tbox->kmsis);
@@ -180,6 +181,28 @@ static void hash_ballot(uint8_t H[32], const bgv_pk_t *pk, const bgv_ct_t *c,
 /*============================================================================*/
 /* Public definitions                                                         */
 /*============================================================================*/
+
+static void hash_field(SHA256Context *sha, const uint8_t *x, size_t len) {
+	uint8_t l[8];
+	for (int i = 0; i < 8; i++) {
+		l[i] = (uint8_t) ((uint64_t) len >> (8 * i));
+	}
+	SHA256Input(sha, l, 8);
+	if (len) {
+		SHA256Input(sha, x, len);
+	}
+}
+
+void ballot_context(uint8_t ctx[BALLOT_CTX_BYTES], const uint8_t *election,
+		size_t election_len, const uint8_t *cred, size_t cred_len) {
+	SHA256Context sha;
+
+	SHA256Reset(&sha);
+	SHA256Input(&sha, (const uint8_t *) "karuta/ballot/ctx", 17);
+	hash_field(&sha, election, election_len);
+	hash_field(&sha, cred, cred_len);
+	SHA256Result(&sha, ctx);
+}
 
 void ballot_setup(void) {
 	const abdlop_params_struct *tbox = PARAMS->tbox;
@@ -227,9 +250,9 @@ void ballot_proof_free(ballot_proof_t *pf) {
 	free(pf);
 }
 
-int ballot_prove_raw(ballot_proof_t *pf, const bgv_ct_t *c,
-		const bgv_pk_t *pk, const nmod_poly_t mp, const nmod_poly_t mn,
-		const bgv_rand_t *e) {
+int ballot_prove_raw(ballot_proof_t *pf, const uint8_t ctx[BALLOT_CTX_BYTES],
+		const bgv_ct_t *c, const bgv_pk_t *pk, const nmod_poly_t mp,
+		const nmod_poly_t mn, const bgv_rand_t *e) {
 	const abdlop_params_struct *tbox = PARAMS->tbox;
 	polyring_srcptr Rq = ring_p();
 	const unsigned m1 = tbox->m1 - PARAMS->Z;
@@ -271,7 +294,7 @@ int ballot_prove_raw(ballot_proof_t *pf, const bgv_ct_t *c,
 		abdlop_commit(pf->tA1, tA2, pf->tB, s1, mm, s2, A1, A2prime, Bprime, tbox);
 
 		stmt_init(&st, c, pk);
-		hash_ballot(H, pk, c, pf->tA1);
+		hash_ballot(H, ctx, pk, c, pf->tA1);
 		randombytes(seed, sizeof(seed));
 		lnp_tbox_prove(H, pf->tB, pf->h, pf->c, pf->z1, pf->z21, pf->hint,
 				pf->z3, pf->z4, s1, mm, s2, tA2, A1, A2prime, Bprime, st.R2,
@@ -286,8 +309,9 @@ int ballot_prove_raw(ballot_proof_t *pf, const bgv_ct_t *c,
 	return ok;
 }
 
-int ballot_prove(ballot_proof_t *pf, const bgv_ct_t *c, const bgv_pk_t *pk,
-		const nmod_poly_t m, const bgv_rand_t *e) {
+int ballot_prove(ballot_proof_t *pf, const uint8_t ctx[BALLOT_CTX_BYTES],
+		const bgv_ct_t *c, const bgv_pk_t *pk, const nmod_poly_t m,
+		const bgv_rand_t *e) {
 	nmod_poly_t mp, mn;
 	int ok = 1;
 
@@ -300,20 +324,20 @@ int ballot_prove(ballot_proof_t *pf, const bgv_ct_t *c, const bgv_pk_t *pk,
 		nmod_poly_set_coeff_ui(mp, i, v == 1);
 		nmod_poly_set_coeff_ui(mn, i, v == -1);
 	}
-	ok = ok && ballot_prove_raw(pf, c, pk, mp, mn, e);
+	ok = ok && ballot_prove_raw(pf, ctx, c, pk, mp, mn, e);
 	ring_clear(mp);
 	ring_clear(mn);
 	return ok;
 }
 
-int ballot_verify(ballot_proof_t *pf, const bgv_ct_t *c,
-		const bgv_pk_t *pk) {
+int ballot_verify(ballot_proof_t *pf, const uint8_t ctx[BALLOT_CTX_BYTES],
+		const bgv_ct_t *c, const bgv_pk_t *pk) {
 	ballot_stmt_t st;
 	uint8_t H[32];
 	int ok;
 
 	stmt_init(&st, c, pk);
-	hash_ballot(H, pk, c, pf->tA1);
+	hash_ballot(H, ctx, pk, c, pf->tA1);
 	ok = lnp_tbox_verify(H, pf->h, pf->c, pf->z1, pf->z21, pf->hint, pf->z3,
 			pf->z4, pf->tA1, pf->tB, A1, A2prime, Bprime, st.R2, st.r1, st.r0,
 			NEQ, st.R2p, st.r1p, st.r0p, 1, st.Es, st.Em, st.v, st.Ps, NULL,

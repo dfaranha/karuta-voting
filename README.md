@@ -55,7 +55,7 @@ To regenerate a parameter header: `cd params && sage lnp-tbox-codegen.sage shuff
 
 ## Status (2026-10-24)
 
-Everything below passes on the current design: `make test` (29 checks, a collusion test of Π_TShort and 13 tampered boards), the 16 GOD fault tests (with and without PRSS), `make validate`, and elections at τ = 4, 8 and 64 whose decrypted ballots are exactly the votes cast.
+Everything below passes on the current design: `make test` (31 checks, a collusion test of Π_TShort and 15 tampered boards), the 16 GOD fault tests (with and without PRSS), `make validate`, and elections at τ = 4, 8 and 64 whose decrypted ballots are exactly the votes cast.
 
 | Part | State |
 |---|---|
@@ -111,13 +111,13 @@ On an Intel i7-10510U laptop, every process single-threaded, the 4 trustees as 4
 
 `scripts/e2e.sh τ` runs an election on localhost, every process single-threaded:
 1. **Key generation:** the 4 trustees generate the key (MPC). `pk.bin` is published; each trustee keeps `share-P<i>.bin`, which a deployment would encrypt at rest.
-2. **Voting:** each of τ voters picks one of 8 candidates, j, and casts Enc(pk, X^j) with a Π_Ballot proof; the bulletin board verifies it.
-3. **Mixing:** 4 mix servers shuffle in turn, each Π_Shuffle proof verified before the next server runs (`build/e2e cast`). The board is published as files: `ballots.bin` and `ballot-proofs.bin`, then per server s its output `mix-<s>.bin` and proof `shuffle-<s>.bin`; `mixed.bin` is the last output.
+2. **Voting:** each of τ voters picks one of 8 candidates, j, and casts Enc(pk, X^j) with a Π_Ballot proof bound to the election and the voter's credential; the bulletin board verifies it.
+3. **Mixing:** 4 mix servers shuffle in turn, each Π_Shuffle proof verified before the next server runs (`build/e2e cast`). The board is published as files: `election.bin` (the election's identifier), `credentials.bin` (each voter's credential), `ballots.bin` and `ballot-proofs.bin`, then per server s its output `mix-<s>.bin` and proof `shuffle-<s>.bin`; `mixed.bin` is the last output.
 4. **Verification of the board:** every proof is checked again from the files alone, and `mixed.bin` must be the last server's output (`build/e2e verify`), as every trustee must before decrypting: the trustees' MPC assumes well-formed ciphertexts, with noise below B_Dec.
 5. **Decryption:** the trustees decrypt `mixed.bin` with Π*ModConv, and prove the plaintexts with one Π_TShort proof per batch of 4, verified; each writes `tally-P<i>.bin` and its proofs `dproofs-P<i>.bin`, and writes no tally if a proof fails.
 6. **Check:** every trustee's decryption proofs must verify against `mixed.bin`, and its plaintexts must be exactly the votes cast, as multisets (`build/e2e check`; `votes.bin` is a test oracle only).
 
-`scripts/test-board.sh` (part of `make test`) tampers with copies of the files, one at a time (the ballots given to the trustees in cast order, a mix output, a proof changed, truncated or missing, a plaintext), and checks that `e2e verify` or `e2e check` rejects each.
+`scripts/test-board.sh` (part of `make test`) tampers with copies of the files, one at a time (the ballots given to the trustees in cast order, ballots attributed to other voters or another election, a mix output, a proof changed, truncated or missing, a plaintext), and checks that `e2e verify` or `e2e check` rejects each.
 
 | τ = 64, localhost | |
 |---|---|
@@ -214,6 +214,7 @@ The linear extrapolation holds since commit 53784c9. Before it, every batch of a
 - **Table 1 reproduces.** LaZer's generator gives Table 1's LNP parameters and sizes for the shuffle and the ballot at the published values, and the lattice-estimator gives its hiding and binding figures exactly (see "Parameters and sizes").
 - **B_Dec.** §7 gives B_Dec = 68,735, but p·B_E + ⌊p/2⌋ = 3·22,901 + 1 = 68,704 with the paper's own B_E = 22,901. `test_core` checks the latter.
 - **Π_TShort's verifier must check x_p ∈ R_p.** The relation fixes x_p only modulo p, so colluding trustees could publish x_p + p·δ, proven with E − δ, and turn a 1 into a 4 or a −2, dropping that vote. `tshort_verify` now checks ‖x_p‖∞ ≤ ⌊p/2⌋; a test in which all trustees collude this way (`KARUTA_COLLUDE=1`, in `make test`) verified before the fix and is rejected now.
+- **Ballot proofs are bound to the election and the voter.** Π_Ballot's hash covered pk, the ciphertext and t_A1 only, so a valid ballot could be copied and cast again by another voter, which biases the tally towards the copied vote (the ballot-copying attack on Helios). The hash now also covers a context: the election's identifier and the voter's credential (`ballot_context`), which may be an identity or a pseudonymous credential. It reveals nothing new: the board already links each ballot to its credential, and the mix-net takes only the ciphertexts. In `e2e` the credentials are stand-ins derived from the voter's index.
 - **The trustees must verify the board before decrypting.** Π*ModConv and Π_TShort hide the key only for ciphertexts whose noise is below B_Dec, which the decryption itself does not check.
 - **Appendix E's bits per attempt.** The text says 2^16.7 shared bits per attempt. One attempt on a batch of 4 consumes 2^19.07 (2^17.07 per ballot): y_K 77,824, y_C 139,264, r 20,480 and the comparison masks 311,296. Per election of 2^12 ballots that is 2^30.60, which matches §7's 2^30.6 (without the conversion pairs).
 

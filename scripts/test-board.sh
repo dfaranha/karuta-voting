@@ -45,6 +45,10 @@ case_ "a ballot changed" 'flip "$work/ballots.bin" 64' verify
 case_ "a ballot proof changed" 'flip "$work/ballot-proofs.bin" 200' verify
 case_ "a ballot proof with an out-of-range word" 'python3 -I -c "import sys
 p = sys.argv[1]; b = bytearray(open(p, \"rb\").read()); b[-1] = 0x40; open(p, \"wb\").write(b)" "$work/ballot-proofs.bin"' verify
+case_ "two ballots attributed to each other's voters" 'python3 -I -c "import sys
+p = sys.argv[1]; b = bytearray(open(p, \"rb\").read()); h = 24
+b[h:h + 32], b[h + 32:h + 64] = b[h + 32:h + 64], b[h:h + 32]; open(p, \"wb\").write(b)" "$work/credentials.bin"' verify
+case_ "the ballots verified under another election" 'flip "$work/election.bin" -1' verify
 case_ "a plaintext changed" 'flip "$work/tally-P0.bin" 24' check
 case_ "a decryption proof changed" 'flip "$work/dproofs-P0.bin" 40' check
 case_ "a decryption proof missing" 'rm "$work/dproofs-P0.bin"' check
