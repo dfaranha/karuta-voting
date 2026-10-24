@@ -128,7 +128,7 @@ On an Intel i7-10510U laptop, every process single-threaded, the 4 trustees as 4
 - **preprocessing:** 0.20 s, plus 0.07 s of conversion pairs;
 - **in all:** about 0.43 s; observed 0.49 s per ballot of decryption wall clock at 3.06 attempts per batch.
 
-**Under WAN latency:** not yet measured for this design; see "Next steps". For the previous design, 50 ms round trips gave 2.7 s per ballot (`docs/DEVELOPMENT-2026-10-21.md`).
+**Under WAN latency** (50 ms round trips by netem on the trustees' ports, `scripts/netem.sh`, τ = 16, preprocessing 4 ballots ahead): the trustees decrypt in 17.4 s, 1.1 s per ballot, against 2.7 s for the previous design. Per attempt on a batch of 4: 0.89 s online and 0.49 s of preprocessing; conversion pairs 0.18 s per ballot; 164 MB sent per trustee in 217 rounds. That run needed only 7 attempts for 4 batches (11.6 expected); at the expected rate it is about 1.18 s per ballot: 0.64 s online, 0.36 s of preprocessing and 0.18 s of pairs.
 
 **Material per trustee:** at τ = 64, 34.1 million shared bits were consumed, 533,000 per ballot, conversion pairs included, and no Beaver triples. At 8 bytes per share that is about 4.3 MB per ballot, so generating a whole τ = 2^12 election ahead would take about 17 GB per trustee; a deployment would pipeline it.
 
@@ -146,6 +146,7 @@ On an Intel i7-10510U laptop, every process single-threaded, the 4 trustees as 4
 | Trustees: online | 0.16 s | 11 min | 1.9 days |
 | Trustees: preprocessing, conversion pairs included | 0.28 s | 19 min | 3.3 days |
 | Trustees: in all (as measured, 0.49 s) | 0.43 s | 30–34 min | 5.2–5.9 days |
+| Trustees, 50 ms round trips: in all (online 0.64 s) | 1.18 s | 80 min (44 min online) | 14.3 days (7.8 days online) |
 | Trustees: sent per trustee | 11.9 MB | 49 GB | 12.5 TB |
 | Trustees: rounds | 17 | 69,000 | 17.6 million |
 | Trustees: material, if all made ahead | 4.3 MB | 17 GB | 4.5 TB |
@@ -253,6 +254,5 @@ Per attempt, the robust backend is about 18× faster than the MP-SPDZ program, s
 
 ## Next steps
 
-1. **Measure under WAN latency.** `sudo scripts/netem.sh on`, then the WAN step of `scripts/paper-bench.sh` (τ = 16, ports 14000–14015).
-2. **More Π_TShort speed.** What's left is inherent to the protocol: 38 shared bits and an exact r < q check per comparison mask, and two comparisons per coefficient. Single-threaded, as everything here.
-3. **Notes for the paper** are drafted for the authors, outside this repository.
+1. **More Π_TShort speed.** What's left is inherent to the protocol: 38 shared bits and an exact r < q check per comparison mask, and two comparisons per coefficient. Single-threaded, as everything here.
+2. **Notes for the paper** are drafted for the authors, outside this repository.
