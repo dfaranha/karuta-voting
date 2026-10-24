@@ -1,0 +1,46 @@
+/**
+ * @file
+ *
+ * Parameters of the mix-net, as fixed in Section 7 and Table 1 of the paper.
+ */
+
+#ifndef PARAMS_H
+#define PARAMS_H
+
+#include <stdint.h>
+
+/* FLINT 3 renamed these, deprecating the old spellings. */
+#include <flint/flint.h>
+#if !defined(__FLINT_RELEASE) || __FLINT_RELEASE < 30000
+#define flint_rand_init 	flint_randinit
+#define flint_rand_clear 	flint_randclear
+#define flint_rand_set_seed 	flint_randseed
+#endif
+
+/* The modulus q = 2^37 - 571: the largest prime q = 5 mod 8 below 2^37 whose
+ * q - 1 has the even divisor GAMMA that LNP compression needs. Being 5 mod 8,
+ * X^N + 1 splits into exactly two irreducible factors X^(N/2) -+ r with
+ * r^2 = -1, so R_q is a product of two fields and there is no NTT modulo q. */
+#define RING_Q 		137438952901ULL
+/* Bits of q, the width of a uniform coefficient. */
+#define Q_BITS 	37
+/* Degree of R_q. */
+#ifndef RING_N
+#define RING_N 		1024
+#endif
+/* Degree of each CRT factor. */
+#define HALF 	(RING_N / 2)
+/* The divisor of q - 1 used by the LNP proof compression (Table 1). */
+#define GAMMA 	421172
+
+/* BGV: module rank k, plaintext modulus p, CBD_1 secrets and noise. */
+#define BGV_K 		2
+#define BGV_P 		3
+#define B_KEY 	1
+#define B_ERR 	1
+
+/* Number of mix servers and of trustees (the example values of the paper). */
+#define XI1 	4
+#define XI2 	4
+
+#endif /* PARAMS_H */
