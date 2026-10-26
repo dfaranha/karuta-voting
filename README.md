@@ -34,7 +34,7 @@ Code from the other repositories in `~/projects/mixnets` is copied here and adap
 | `params/sweep/` | lattice-estimator scripts: Table 1's security (`calibrate41.py`; `calibrate38.py` for the draft of 2026-10-24) and the batch-size sweep of the draft of 2026-10-21 |
 | `third_party/MP-SPDZ/` | submodule: MP-SPDZ v0.4.4 plus five patches, branch `karuta-voting` of dfaranha/MP-SPDZ (M1 repeated sacrifice checks, M2 rounds with a deadline, M3 connection setup with a deadline, M4 fixed socket buffers, M5 a cap on received messages); its `libSPDZ.so` is built there |
 | `third_party/lazer/` | submodule: LaZer, branch `tbox-fixes` of dfaranha/lazer, with correctness fixes, a leak fix and speed-ups (`third_party/PATCHES-lazer.md`), built into `build/liblazer.a` |
-| `third_party/lattice-estimator/` | submodule: the lattice-estimator (malb/lattice-estimator), commit e4333d9 |
+| `third_party/lattice-estimator/` | submodule: the lattice-estimator (malb/lattice-estimator), commit f31b86f |
 | `third_party/estimator.py` | copied from LaZer, which the parameter scripts load |
 | `docs/DEVELOPMENT-2026-10-21.md` | the development log of the previous design |
 
@@ -73,7 +73,7 @@ Table 1 is used as published, except for the ballot proof's binding dimension (b
 
 **The ballot proof needs κ_MSIS = 11.** At the draft's κ_MSIS = 9, the lattice-estimator rates binding at 2^131.7 with the norm bound 2^31.56 that the draft uses, but LaZer's header states the bound as 2^33.95, and at that bound MSIS(9, 88) is only 2^106.9. κ_MSIS = 10 gives 2^123.5, and κ_MSIS = 11 gives 2^140.7 (MSIS(11, 89, 2^34.09)), with m₂ = 33 and a proof of 33,916 bytes instead of the draft's 33.35 KB. `params/ballot41.sage` uses 11.
 
-Security, core-SVP with the lattice-estimator at commit e4333d9 (`params/sweep/calibrate41.out`):
+Security, core-SVP with the lattice-estimator at commit f31b86f (`params/sweep/calibrate41.out`):
 
 | Instance | Estimate | Table 1 |
 |---|---|---|
