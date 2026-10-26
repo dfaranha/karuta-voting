@@ -13,9 +13,9 @@
 #include "fastrandombytes.h"
 #include "io.h"
 
-/* Commitment key: A1 = [1 a] (1 x m0), A2 = [0 I_(n_Y) A2'] (n_Y x m0). */
-static nmod_poly_t key_a[TS_M0 - 1];
-static nmod_poly_t key_A2p[TS_ROWS][TS_M0 - 1 - TS_ROWS];
+/* Commitment key: A1 = [I_2 a] (2 x m0), A2 = [0 I_(n_Y) A2'] (n_Y x m0). */
+static nmod_poly_t key_a[TS_BIND][TS_KA];
+static nmod_poly_t key_A2p[TS_ROWS][TS_KY];
 
 uint64_t tshort_bk(void) {
 	return ((uint64_t) 1 << TS_LOG_BK) - 2 * TS_OMEGA * B_KEY;
@@ -42,12 +42,14 @@ void tshort_setup(void) {
 	SHA256Input(&sha, (const uint8_t *) "karuta/tshort/key", 17);
 	SHA256Result(&sha, seed);
 	prg_setseed(&prg, seed);
-	for (int k = 0; k < TS_M0 - 1; k++) {
-		ring_init(key_a[k]);
-		ring_sample_uniform(key_a[k], &prg);
+	for (int j = 0; j < TS_BIND; j++) {
+		for (int k = 0; k < TS_KA; k++) {
+			ring_init(key_a[j][k]);
+			ring_sample_uniform(key_a[j][k], &prg);
+		}
 	}
 	for (int i = 0; i < TS_ROWS; i++) {
-		for (int k = 0; k < TS_M0 - 1 - TS_ROWS; k++) {
+		for (int k = 0; k < TS_KY; k++) {
 			ring_init(key_A2p[i][k]);
 			ring_sample_uniform(key_A2p[i][k], &prg);
 		}
@@ -55,11 +57,13 @@ void tshort_setup(void) {
 }
 
 void tshort_finish(void) {
-	for (int k = 0; k < TS_M0 - 1; k++) {
-		ring_clear(key_a[k]);
+	for (int j = 0; j < TS_BIND; j++) {
+		for (int k = 0; k < TS_KA; k++) {
+			ring_clear(key_a[j][k]);
+		}
 	}
 	for (int i = 0; i < TS_ROWS; i++) {
-		for (int k = 0; k < TS_M0 - 1 - TS_ROWS; k++) {
+		for (int k = 0; k < TS_KY; k++) {
 			ring_clear(key_A2p[i][k]);
 		}
 	}
@@ -87,18 +91,20 @@ void tshort_apply_M(nmod_poly_t Y[TS_ROWS], const bgv_pk_t *pk,
 	}
 }
 
-/* t_0 = r_0 + sum_k a_k r_(1+k); t_(1+i) = r_(1+i) + sum_k A2'[i][k]
- * r_(1+n_Y+k) + Y_i. */
-void tshort_commit(nmod_poly_t t[1 + TS_ROWS], nmod_poly_t Y[TS_ROWS],
+/* t_j = r_j + sum_k a[j][k] r_(2+k) (j < 2); t_(2+i) = r_(2+i) + sum_k
+ * A2'[i][k] r_(2+n_Y+k) + Y_i. */
+void tshort_commit(nmod_poly_t t[TS_T], nmod_poly_t Y[TS_ROWS],
 		nmod_poly_t r[TS_M0]) {
-	nmod_poly_set(t[0], r[0]);
-	for (int k = 0; k < TS_M0 - 1; k++) {
-		ring_addmul(t[0], key_a[k], r[1 + k]);
+	for (int j = 0; j < TS_BIND; j++) {
+		nmod_poly_set(t[j], r[j]);
+		for (int k = 0; k < TS_KA; k++) {
+			ring_addmul(t[j], key_a[j][k], r[TS_BIND + k]);
+		}
 	}
 	for (int i = 0; i < TS_ROWS; i++) {
-		nmod_poly_add(t[1 + i], r[1 + i], Y[i]);
-		for (int k = 0; k < TS_M0 - 1 - TS_ROWS; k++) {
-			ring_addmul(t[1 + i], key_A2p[i][k], r[1 + TS_ROWS + k]);
+		nmod_poly_add(t[TS_BIND + i], r[TS_BIND + i], Y[i]);
+		for (int k = 0; k < TS_KY; k++) {
+			ring_addmul(t[TS_BIND + i], key_A2p[i][k], r[TS_BIND + TS_ROWS + k]);
 		}
 	}
 }
@@ -116,7 +122,7 @@ static void hash_poly(SHA256Context *sha, const nmod_poly_t a) {
 }
 
 void tshort_challenge(nmod_poly_t c, const bgv_pk_t *pk, const bgv_ct_t *cts,
-		const nmod_poly_struct *xps, int nb, nmod_poly_t t[1 + TS_ROWS]) {
+		const nmod_poly_struct *xps, int nb, nmod_poly_t t[TS_T]) {
 	SHA256Context sha;
 	unsigned char seed[32];
 	prg_t prg;
@@ -141,7 +147,7 @@ void tshort_challenge(nmod_poly_t c, const bgv_pk_t *pk, const bgv_ct_t *cts,
 		hash_poly(&sha, cts[b].c2);
 		hash_poly(&sha, &xps[b]);
 	}
-	for (int i = 0; i <= TS_ROWS; i++) {
+	for (int i = 0; i < TS_T; i++) {
 		hash_poly(&sha, t[i]);
 	}
 	SHA256Result(&sha, seed);
@@ -199,7 +205,7 @@ static int in_range(const nmod_poly_t a, uint64_t B) {
 /* The ranges of z and r, and u = Com(M z - c nu; r) for the batch, with
  * nu = (b, c2^(i) - x_p^(i)). Returns 0 if a range fails (u is then not
  * computed). */
-static int recompute_t(nmod_poly_t u[1 + TS_ROWS], const tshort_proof_t *pf,
+static int recompute_t(nmod_poly_t u[TS_T], const tshort_proof_t *pf,
 		const bgv_pk_t *pk, const bgv_ct_t *cts, const nmod_poly_struct *xps,
 		int nb) {
 	nmod_poly_t Y[TS_ROWS], nu, tmp;
@@ -249,10 +255,10 @@ static int recompute_t(nmod_poly_t u[1 + TS_ROWS], const tshort_proof_t *pf,
 
 int tshort_verify(const tshort_proof_t *pf, const bgv_pk_t *pk,
 		const bgv_ct_t *cts, const nmod_poly_struct *xps, int nb) {
-	nmod_poly_t t[1 + TS_ROWS], cc;
+	nmod_poly_t t[TS_T], cc;
 	int ok;
 
-	for (int i = 0; i <= TS_ROWS; i++) {
+	for (int i = 0; i < TS_T; i++) {
 		ring_init(t[i]);
 	}
 	ring_init(cc);
@@ -261,29 +267,30 @@ int tshort_verify(const tshort_proof_t *pf, const bgv_pk_t *pk,
 		tshort_challenge(cc, pk, cts, xps, nb, t);
 		ok = nmod_poly_equal(cc, pf->c);
 	}
-	for (int i = 0; i <= TS_ROWS; i++) {
+	for (int i = 0; i < TS_T; i++) {
 		ring_clear(t[i]);
 	}
 	ring_clear(cc);
 	return ok;
 }
 
-void tshort_key(nmod_poly_t a[TS_M0 - 1], nmod_poly_t A2p[TS_ROWS][TS_M0 - 1 - TS_ROWS]) {
-	for (int k = 0; k < TS_M0 - 1; k++) nmod_poly_set(a[k], key_a[k]);
+void tshort_key(nmod_poly_t a[TS_BIND][TS_KA], nmod_poly_t A2p[TS_ROWS][TS_KY]) {
+	for (int j = 0; j < TS_BIND; j++)
+		for (int k = 0; k < TS_KA; k++) nmod_poly_set(a[j][k], key_a[j][k]);
 	for (int i = 0; i < TS_ROWS; i++)
-		for (int k = 0; k < TS_M0 - 1 - TS_ROWS; k++) nmod_poly_set(A2p[i][k], key_A2p[i][k]);
+		for (int k = 0; k < TS_KY; k++) nmod_poly_set(A2p[i][k], key_A2p[i][k]);
 }
 
 int tshort_check_with_t(const tshort_proof_t *pf, const bgv_pk_t *pk,
 		const bgv_ct_t *cts, const nmod_poly_struct *xps, int nb,
-		nmod_poly_t t[1 + TS_ROWS]) {
-	nmod_poly_t u[1 + TS_ROWS];
+		nmod_poly_t t[TS_T]) {
+	nmod_poly_t u[TS_T];
 	int ok;
 
-	for (int i = 0; i <= TS_ROWS; i++) ring_init(u[i]);
+	for (int i = 0; i < TS_T; i++) ring_init(u[i]);
 	ok = recompute_t(u, pf, pk, cts, xps, nb);
-	for (int i = 0; i <= TS_ROWS && ok; i++) ok = nmod_poly_equal(u[i], t[i]);
-	for (int i = 0; i <= TS_ROWS; i++) ring_clear(u[i]);
+	for (int i = 0; i < TS_T && ok; i++) ok = nmod_poly_equal(u[i], t[i]);
+	for (int i = 0; i < TS_T; i++) ring_clear(u[i]);
 	return ok;
 }
 

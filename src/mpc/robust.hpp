@@ -891,7 +891,7 @@ class RobustMPC : public MPC {
 
 	/* Check every active dealer's sharings (see the file comment). Afterwards
 	 * the sharings of the dealers still active are consistent, except with
-	 * probability about 2^-74. */
+	 * probability about 2^-82. */
 	/* extra: values to send in the first broadcast as well (the syndrome
 	 * shares, saving their own opening round); extra_got receives every
 	 * party's agreed copy. */

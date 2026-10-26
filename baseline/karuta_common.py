@@ -18,6 +18,10 @@ OMEGA = 20
 M0 = 23
 WD = 16                     # ciphertexts per Pi_TShort proof (W_D)
 ROWS = K + WD               # message rows n_Y of the commitment to Y
+BIND = 2                    # binding rows: A1 = [I_2 a], A2 = [0 I_(n_Y) A2']
+T = BIND + ROWS             # elements of t
+KA = M0 - BIND              # columns of a
+KY = M0 - BIND - ROWS       # columns of A2' (kappa_Y)
 INV3 = pow(3, Q - 2, Q)
 NW = (2 * K + WD) * N         # coefficients of z = (s, eps, E^(0..WD-1))
 NK = 2 * K * N                # the key block
@@ -228,7 +232,7 @@ def poly_at(flat, base):
 
 def commit_y(y, r, pkA, c1s, ka, kA):
     """ Y = M y for a batch (c1s: the WD ciphertexts' c1, each a list of K
-    polynomials), then t = Com(Y; r), opened: a list of 1 + ROWS cint Arrays """
+    polynomials), then t = Com(Y; r), opened: a list of T cint Arrays """
     Y = []
     for i in range(K):
         v = y[K + i].get_vector() * P
@@ -240,16 +244,17 @@ def commit_y(y, r, pkA, c1s, ka, kA):
         for j in range(K):
             v = v + rmul(c1s[b][j], y[j]).get_vector()
         Y.append(v)
-    t = [cint.Array(N) for i in range(1 + ROWS)]
-    v = r[0].get_vector()
-    for kk in range(M0 - 1):
-        v = v + rmul(ka[kk], r[1 + kk]).get_vector()
-    t[0].assign(v.reveal())
+    t = [cint.Array(N) for i in range(T)]
+    for j in range(BIND):
+        v = r[j].get_vector()
+        for kk in range(KA):
+            v = v + rmul(ka[j][kk], r[BIND + kk]).get_vector()
+        t[j].assign(v.reveal())
     for i in range(ROWS):
-        v = r[1 + i].get_vector() + Y[i]
-        for kk in range(M0 - 1 - ROWS):
-            v = v + rmul(kA[i][kk], r[1 + ROWS + kk]).get_vector()
-        t[1 + i].assign(v.reveal())
+        v = r[BIND + i].get_vector() + Y[i]
+        for kk in range(KY):
+            v = v + rmul(kA[i][kk], r[BIND + ROWS + kk]).get_vector()
+        t[BIND + i].assign(v.reveal())
     return t
 
 def sample_yr():

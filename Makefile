@@ -66,13 +66,13 @@ $(LAZER_LIB): $(wildcard $(LAZER_DIR)/src/*.c $(LAZER_DIR)/src/*.h) $(LAZER_DIR)
 $(BUILD)/test_core: $(SRC)/test_core.c $(CORE) $(SUPPORT) $(HEADERS) | $(BUILD)
 	$(CC) $(CFLAGS) $(SRC)/test_core.c $(CORE) $(SUPPORT) -o $@ $(LIBS)
 
-$(BUILD)/test_shuffle: $(SRC)/test_shuffle.c $(SRC)/shuffle.c $(SRC)/io.c $(CORE) $(SUPPORT) $(HEADERS) params/shuffle-w4.h $(LAZER_LIB) | $(BUILD)
+$(BUILD)/test_shuffle: $(SRC)/test_shuffle.c $(SRC)/shuffle.c $(SRC)/io.c $(CORE) $(SUPPORT) $(HEADERS) params/shuffle-w8.h $(LAZER_LIB) | $(BUILD)
 	$(CC) $(CFLAGS) -I$(LAZER_DIR) $(SRC)/test_shuffle.c $(SRC)/shuffle.c $(SRC)/io.c $(CORE) $(SUPPORT) -o $@ $(LAZER_LIBS) $(LIBS)
 
-$(BUILD)/test_ballot: $(SRC)/test_ballot.c $(SRC)/ballot.c $(SRC)/shuffle.c $(SRC)/io.c $(CORE) $(SUPPORT) $(HEADERS) params/ballot.h params/shuffle-w4.h $(LAZER_LIB) | $(BUILD)
+$(BUILD)/test_ballot: $(SRC)/test_ballot.c $(SRC)/ballot.c $(SRC)/shuffle.c $(SRC)/io.c $(CORE) $(SUPPORT) $(HEADERS) params/ballot41.h params/shuffle-w8.h $(LAZER_LIB) | $(BUILD)
 	$(CC) $(CFLAGS) -I$(LAZER_DIR) $(SRC)/test_ballot.c $(SRC)/ballot.c $(SRC)/shuffle.c $(SRC)/io.c $(CORE) $(SUPPORT) -o $@ $(LAZER_LIBS) $(LIBS)
 
-$(BUILD)/e2e: $(SRC)/e2e.c $(SRC)/io.c $(SRC)/ballot.c $(SRC)/shuffle.c $(SRC)/tshort.c $(CORE) $(SUPPORT) $(HEADERS) params/ballot.h params/shuffle-w4.h $(LAZER_LIB) | $(BUILD)
+$(BUILD)/e2e: $(SRC)/e2e.c $(SRC)/io.c $(SRC)/ballot.c $(SRC)/shuffle.c $(SRC)/tshort.c $(CORE) $(SUPPORT) $(HEADERS) params/ballot41.h params/shuffle-w8.h $(LAZER_LIB) | $(BUILD)
 	$(CC) $(CFLAGS) -I$(LAZER_DIR) $(SRC)/e2e.c $(SRC)/io.c $(SRC)/ballot.c $(SRC)/shuffle.c $(SRC)/tshort.c $(CORE) $(SUPPORT) -o $@ $(LAZER_LIBS) $(LIBS)
 
 # the MP-SPDZ baseline's input/output tool (baseline/)

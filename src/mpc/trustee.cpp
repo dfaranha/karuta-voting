@@ -831,9 +831,9 @@ static bool check_bound_core(MPC& mpc, bool deferred, int& result,
 	}
 	/* AND of the ok bits by random combination: s_r = sum_k rho_rk (1 - ok_k)
 	 * for two vectors of shared uniform rho, one round of products and one
-	 * opening (an AND tree took log2 n = 13 rounds). All in range gives
+	 * opening (an AND tree would take log2 n = 15 rounds). All in range gives
 	 * s = 0; otherwise each s_r is uniform, so a rejection reveals nothing,
-	 * and a wrong acceptance has probability q^-2 = 2^-74. */
+	 * and a wrong acceptance has probability q^-2 = 2^-82. */
 	const int R = 2;
 	std::vector<SShare> rx(R * n), ry(R * n), rz;
 	for (int r = 0; r < R; r++) {
@@ -906,11 +906,11 @@ static int tshort_prove(MPC& mpc,
 		size_t& mpos, double& t_masks) {
 	const int LW = TS_LK + nb;	/* witness polynomials in this batch */
 	const size_t NW = (size_t) LW * RING_N;
-	nmod_poly_t yp[TS_LW], rp[TS_M0], W[TS_ROWS], t[1 + TS_ROWS], wp, tmp;
+	nmod_poly_t yp[TS_LW], rp[TS_M0], W[TS_ROWS], t[TS_T], wp, tmp;
 	for (int i = 0; i < TS_LW; i++) ring_init(yp[i]);
 	for (int i = 0; i < TS_M0; i++) ring_init(rp[i]);
 	for (int i = 0; i < TS_ROWS; i++) ring_init(W[i]);
-	for (int i = 0; i <= TS_ROWS; i++) ring_init(t[i]);
+	for (int i = 0; i < TS_T; i++) ring_init(t[i]);
 	ring_init(wp);
 	ring_init(tmp);
 	/* z in [-B, B), B = B' - T, tested as x = z + B' + T in [2T, 2B'): an
@@ -929,8 +929,8 @@ static int tshort_prove(MPC& mpc,
 	}
 	int attempt;
 	for (attempt = 1;; attempt++) {
-		/* an honest batch is accepted with probability 1 / M_rej >= 0.34 per
-		 * attempt, so 100 rejections in a row (probability < 2^-60) mean a
+		/* an honest batch is accepted with probability 1 / M_rej >= 0.77 per
+		 * attempt, so 100 rejections in a row (probability < 2^-210) mean a
 		 * witness out of bounds, i.e. a ciphertext with too much noise: stop
 		 * rather than loop forever. (Such ciphertexts must not get here at
 		 * all, since the fast path of CheckBound assumes the bound: the
@@ -955,11 +955,11 @@ static int tshort_prove(MPC& mpc,
 		for (int i = 0; i < TS_M0; i++) shares_to_poly(rp[i], r, i * RING_N);
 		tshort_apply_M(W, pk, cts, nb, yp);
 		tshort_commit(t, W, rp);
-		std::vector<SShare> tsh((size_t) (1 + TS_ROWS) * RING_N);
-		for (int i = 0; i <= TS_ROWS; i++) poly_to_shares(tsh, i * RING_N, t[i]);
+		std::vector<SShare> tsh((size_t) TS_T * RING_N);
+		for (int i = 0; i < TS_T; i++) poly_to_shares(tsh, i * RING_N, t[i]);
 		std::vector<uint64_t> to;
 		mpc.open(tsh, 0, tsh.size(), to);
-		for (int i = 0; i <= TS_ROWS; i++) {
+		for (int i = 0; i < TS_T; i++) {
 			nmod_poly_zero(t[i]);
 			for (slong c = 0; c < RING_N; c++)
 				nmod_poly_set_coeff_ui(t[i], c, to[i * RING_N + c]);
@@ -1018,7 +1018,7 @@ static int tshort_prove(MPC& mpc,
 	for (int i = 0; i < TS_LW; i++) ring_clear(yp[i]);
 	for (int i = 0; i < TS_M0; i++) ring_clear(rp[i]);
 	for (int i = 0; i < TS_ROWS; i++) ring_clear(W[i]);
-	for (int i = 0; i <= TS_ROWS; i++) ring_clear(t[i]);
+	for (int i = 0; i < TS_T; i++) ring_clear(t[i]);
 	ring_clear(wp);
 	ring_clear(tmp);
 	return attempt;

@@ -36,8 +36,8 @@
 extern "C" {
 #endif
 
-/* Table 1: W_D, omega, B'_K = 2^18, B'_C = 2^33, m0 = 10, n_Y = 6
- * (kappa_Y = m0 - 1 - n_Y = 3). */
+/* Table 1: W_D, omega, B'_K = 2^20, B'_C = 2^37, m0 = 23, n_Y = 2 + W_D
+ * = 18 message rows and 2 binding rows (kappa_Y = m0 - 2 - n_Y = 3). */
 #define TS_WD 		16
 #define TS_OMEGA 	20
 #define TS_LOG_BK 	20
@@ -45,6 +45,13 @@ extern "C" {
 #define TS_M0 		23
 #define TS_LK 		(2 * BGV_K)
 #define TS_ROWS 	(BGV_K + TS_WD)
+/* Binding rows: one would not do, since Lemma 14 needs m0 log2 5 < 2 log2 q. */
+#define TS_BIND 	2
+/* Elements of t, columns of a in A1 = [I_2 a], and of A2' in
+ * A2 = [0 I_(n_Y) A2'] (kappa_Y). */
+#define TS_T 		(TS_BIND + TS_ROWS)
+#define TS_KA 		(TS_M0 - TS_BIND)
+#define TS_KY 		(TS_M0 - TS_BIND - TS_ROWS)
 /* The longest witness, for a full batch. */
 #define TS_LW 		(TS_LK + TS_WD)
 
@@ -54,7 +61,7 @@ uint64_t tshort_bk(void);
 uint64_t tshort_bc(void);
 
 /* The expected number of attempts for a batch of nb ciphertexts,
- * M_rej = (B'_K / B_K)^(ell_K N) (B'_C / B_C)^(nb N): 2.89 for nb = W_D. */
+ * M_rej = (B'_K / B_K)^(ell_K N) (B'_C / B_C)^(nb N): 1.30 for nb = W_D. */
 double tshort_mrej(int nb);
 
 /* The commitment key, from a fixed public seed. */
@@ -66,15 +73,15 @@ void tshort_finish(void);
 void tshort_apply_M(nmod_poly_t Y[TS_ROWS], const bgv_pk_t *pk,
 		const bgv_ct_t *cts, int nb, nmod_poly_t y[TS_LW]);
 
-/* t = Com(Y; r) in R_q^(1 + TS_ROWS). */
-void tshort_commit(nmod_poly_t t[1 + TS_ROWS], nmod_poly_t Y[TS_ROWS],
+/* t = Com(Y; r) in R_q^(2 + TS_ROWS), (11). */
+void tshort_commit(nmod_poly_t t[TS_T], nmod_poly_t Y[TS_ROWS],
 		nmod_poly_t r[TS_M0]);
 
 /* c = H(pk, ciphertexts, plaintexts, t) for a batch of nb, a
  * sigma_{-1}-stable ternary polynomial with exactly TS_OMEGA pairs
  * (c_i, c_(N-i)) = (s, -s), 1 <= i < N/2. */
 void tshort_challenge(nmod_poly_t c, const bgv_pk_t *pk, const bgv_ct_t *cts,
-		const nmod_poly_struct *xps, int nb, nmod_poly_t t[1 + TS_ROWS]);
+		const nmod_poly_struct *xps, int nb, nmod_poly_t t[TS_T]);
 
 typedef struct {
 	int nb;				/* ciphertexts in the batch, 1 .. TS_WD */
@@ -99,10 +106,10 @@ int tshort_verify(const tshort_proof_t *pf, const bgv_pk_t *pk,
 /* For the MP-SPDZ baseline (baseline/): the commitment key, and the check
  * of a proof against a given first message t instead of the Fiat-Shamir
  * hash: z and r in range and t = Com(M z - c nu; r). Returns 1 iff it holds. */
-void tshort_key(nmod_poly_t a[TS_M0 - 1], nmod_poly_t A2p[TS_ROWS][TS_M0 - 1 - TS_ROWS]);
+void tshort_key(nmod_poly_t a[TS_BIND][TS_KA], nmod_poly_t A2p[TS_ROWS][TS_KY]);
 int tshort_check_with_t(const tshort_proof_t *pf, const bgv_pk_t *pk,
 		const bgv_ct_t *cts, const nmod_poly_struct *xps, int nb,
-		nmod_poly_t t[1 + TS_ROWS]);
+		nmod_poly_t t[TS_T]);
 
 /* The proof on file (io_create_words / io_open_words with
  * tshort_proof_words(nb) words per batch of nb). tshort_proof_read takes nb

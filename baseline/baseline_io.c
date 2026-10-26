@@ -82,17 +82,20 @@ static FILE *public_input(const char *work, const char *prog) {
 }
 
 static void put_key(FILE *f) {
-	nmod_poly_t ka[TS_M0 - 1], kA[TS_ROWS][TS_M0 - 1 - TS_ROWS];
-	for (int k = 0; k < TS_M0 - 1; k++) ring_init(ka[k]);
+	nmod_poly_t ka[TS_BIND][TS_KA], kA[TS_ROWS][TS_KY];
+	for (int j = 0; j < TS_BIND; j++)
+		for (int k = 0; k < TS_KA; k++) ring_init(ka[j][k]);
 	for (int i = 0; i < TS_ROWS; i++)
-		for (int k = 0; k < TS_M0 - 1 - TS_ROWS; k++) ring_init(kA[i][k]);
+		for (int k = 0; k < TS_KY; k++) ring_init(kA[i][k]);
 	tshort_key(ka, kA);
-	for (int k = 0; k < TS_M0 - 1; k++) put_poly(f, ka[k]);
+	for (int j = 0; j < TS_BIND; j++)
+		for (int k = 0; k < TS_KA; k++) put_poly(f, ka[j][k]);
 	for (int i = 0; i < TS_ROWS; i++)
-		for (int k = 0; k < TS_M0 - 1 - TS_ROWS; k++) put_poly(f, kA[i][k]);
-	for (int k = 0; k < TS_M0 - 1; k++) ring_clear(ka[k]);
+		for (int k = 0; k < TS_KY; k++) put_poly(f, kA[i][k]);
+	for (int j = 0; j < TS_BIND; j++)
+		for (int k = 0; k < TS_KA; k++) ring_clear(ka[j][k]);
 	for (int i = 0; i < TS_ROWS; i++)
-		for (int k = 0; k < TS_M0 - 1 - TS_ROWS; k++) ring_clear(kA[i][k]);
+		for (int k = 0; k < TS_KY; k++) ring_clear(kA[i][k]);
 }
 
 /* party 0's input: (s, eps) = 2 share_1 - share_2, centred */
@@ -263,10 +266,10 @@ static int fs_challenge(const char *dir, const char *work, int bb,
 	if (e.ncts % TS_WD != 0 || bb < 0 || bb >= e.ncts / TS_WD)
 		return fprintf(stderr, "no batch %d\n", bb), 1;
 	nmod_poly_struct xps[TS_WD];
-	nmod_poly_t c, t[1 + TS_ROWS];
+	nmod_poly_t c, t[TS_T];
 	ring_init(c);
 	for (int b = 0; b < TS_WD; b++) ring_init(&xps[b]);
-	for (int i = 0; i <= TS_ROWS; i++) ring_init(t[i]);
+	for (int i = 0; i < TS_T; i++) ring_init(t[i]);
 	nmod_poly_struct *all = malloc(sizeof(nmod_poly_struct) * e.ncts);
 	for (int k = 0; k < e.ncts; k++) ring_init(&all[k]);
 	int ok = read_all(dout, "XP", e.ncts, all);
@@ -274,7 +277,7 @@ static int fs_challenge(const char *dir, const char *work, int bb,
 	for (int k = 0; k < e.ncts; k++) ring_clear(&all[k]);
 	free(all);
 	FILE *f = fopen(cout, "r");
-	for (int i = 0; i <= TS_ROWS && ok; i++) ok = f && read_poly(f, "T", bb * PB + i, t[i]);
+	for (int i = 0; i < TS_T && ok; i++) ok = f && read_poly(f, "T", bb * PB + i, t[i]);
 	if (f) fclose(f);
 	if (!ok) return fprintf(stderr, "fs-challenge: x_p or t of batch %d missing\n", bb), 1;
 	tshort_challenge(c, &e.pk, &e.cts[bb * TS_WD], xps, TS_WD, t);
@@ -312,12 +315,12 @@ static int check(const char *dir, const char *dout, const char *out, int fs) {
 	if (!f) return fprintf(stderr, "cannot read %s\n", out), 1;
 	for (int bb = 0; bb < ncts / TS_WD; bb++) {
 		tshort_proof_t pf;
-		nmod_poly_t t[1 + TS_ROWS];
+		nmod_poly_t t[TS_T];
 		tshort_proof_init(&pf);
 		pf.nb = TS_WD;
-		for (int i = 0; i <= TS_ROWS; i++) ring_init(t[i]);
+		for (int i = 0; i < TS_T; i++) ring_init(t[i]);
 		int ok = read_poly(f, "C", bb, pf.c);
-		for (int i = 0; i <= TS_ROWS && ok; i++) ok = read_poly(f, "T", bb * PB + i, t[i]);
+		for (int i = 0; i < TS_T && ok; i++) ok = read_poly(f, "T", bb * PB + i, t[i]);
 		for (int i = 0; i < TS_LK + TS_WD && ok; i++) ok = read_poly(f, "Z", bb * PB + i, pf.z[i]);
 		for (int i = 0; i < TS_M0 && ok; i++) ok = read_poly(f, "R", bb * PB + i, pf.r[i]);
 		const bgv_ct_t *bc = &cts[bb * TS_WD];
@@ -329,7 +332,7 @@ static int check(const char *dir, const char *dout, const char *out, int fs) {
 			fprintf(stderr, "batch %d: %s\n", bb, ok ? "PROOF REJECTED" : "OUTPUT MISSING");
 		}
 		tshort_proof_clear(&pf);
-		for (int i = 0; i <= TS_ROWS; i++) ring_clear(t[i]);
+		for (int i = 0; i < TS_T; i++) ring_clear(t[i]);
 	}
 	fclose(f);
 	printf("baseline: %d proofs for %d ciphertexts (%s) %s\n", ncts / TS_WD, ncts, fs

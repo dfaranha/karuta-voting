@@ -35,8 +35,8 @@ runtime_error_if(nct > MAXCT, 'more ciphertexts than compiled for (%s > %s)', nc
 runtime_error_if(nct % WD != 0, 'the number of ciphertexts (%s) is not a multiple of W_D', nct)
 pkA = [[read_poly() for j in range(K)] for i in range(K)]
 pkb = [read_poly() for i in range(K)]
-ka = [read_poly() for k in range(M0 - 1)]
-kA = [[read_poly() for k in range(M0 - 1 - ROWS)] for i in range(ROWS)]
+ka = [[read_poly() for k in range(KA)] for j in range(BIND)]
+kA = [[read_poly() for k in range(KY)] for i in range(ROWS)]
 # the ciphertexts, flat: ciphertext c at (K + 1) N c, c1 then c2
 CT = cint.Array((K + 1) * N * MAXCT)
 @for_range(nct * (K + 1))
@@ -121,7 +121,7 @@ def _(bb):
         @if_(acc_ok)
         def _():
             print_ln('C %s %s', bb, ch.get_vector())
-            for i in range(1 + ROWS):
+            for i in range(T):
                 print_ln('T %s %s', bb * PB + i, t[i].get_vector())
             for i in range(2 * K + WD):
                 print_ln('Z %s %s', bb * PB + i, z.get_vector(i * N, N).reveal())

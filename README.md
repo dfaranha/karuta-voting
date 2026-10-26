@@ -1,8 +1,8 @@
 # karuta-voting: implementation
 
-This is an implementation of the re-encryption mix-net without noise flooding of Kimura and Aranha, "More Efficient Lattice-Based Re-Encryption Mix-Nets Without Noise Flooding", following the paper's draft of 2026-10-24. The plan and the map of reused code are in `BUILDING-BLOCKS.md`.
+This is an implementation of the re-encryption mix-net without noise flooding of Kimura and Aranha, "More Efficient Lattice-Based Re-Encryption Mix-Nets Without Noise Flooding", following the paper's draft of 2026-10-26. The plan and the map of reused code are in `BUILDING-BLOCKS.md`.
 
-The implementation of the previous draft (q = 2^37 − 571, W_S = 2, one ciphertext per Π_TShort proof) is tagged `draft-2026-10-21`. Its development log is in `docs/DEVELOPMENT-2026-10-21.md`: how each MPC optimisation was found and what it was worth, the measured alternatives, the batch-size sweep and the WAN investigation. The techniques carry over to the current design; the figures there are for the previous one.
+The implementation of the draft of 2026-10-24 (q = 2^38 − 315, W_S = 4, W_D = 4) is tagged `draft-2026-10-24`; the timings in "Measured", "End to end" and "MP-SPDZ baseline" are still that design's (see "Measured"). The implementation of the draft before it (q = 2^37 − 571, W_S = 2, one ciphertext per Π_TShort proof) is tagged `draft-2026-10-21`. Its development log is in `docs/DEVELOPMENT-2026-10-21.md`: how each MPC optimisation was found and what it was worth, the measured alternatives, the batch-size sweep and the WAN investigation. The techniques carry over to the current design; the figures there are for the previous one.
 
 Code from the other repositories in `~/projects/mixnets` is copied here and adapted, and those repositories are never modified. LaZer, MP-SPDZ and the lattice-estimator are git submodules in `third_party/`. LaZer and MP-SPDZ point at branches of forks that carry the patches listed in `third_party/PATCHES-lazer.md` and `third_party/PATCHES-MP-SPDZ.md`. LaZer's HEXL and Falcon dependencies are built inside its submodule, by its own Makefile.
 
@@ -10,12 +10,12 @@ Code from the other repositories in `~/projects/mixnets` is copied here and adap
 
 | Path | What |
 |---|---|
-| `src/params.h` | parameters of Table 1: q = 2^38 − 315, N = 1024, k = 2, p = 3, ξ₁ = ξ₂ = 4 |
+| `src/params.h` | parameters of Table 1: q = 2^41 − 859, N = 1024, k = 2, p = 3, ξ₁ = ξ₂ = 4 |
 | `src/ring.{h,c}` | R_q for q ≡ 5 (mod 8): products, 2-factor CRT, units and inversion, σ₋₁, norms, uniform and CBD₁ samplers. Adapted from lattice-voting-ctrsa21 `commit.c` |
 | `src/bgv.{h,c}` | rank-2 BGV of §2.3 with the paper's placement of p, re-encryption, partial decryption, rounding mod p, noise bounds (4) |
-| `src/shuffle.{h,c}` | Π_Shuffle of §5 (Figure 3) with W_S = 4 messages per LNP proof, on LaZer's LNP toolbox, with commitments staged before the challenges |
+| `src/shuffle.{h,c}` | Π_Shuffle of §5 (Figure 3) with W_S = 8 messages per LNP proof, on LaZer's LNP toolbox, with commitments staged before the challenges |
 | `src/ballot.{h,c}` | Π_Ballot of §4: one LNP proof of c = Enc(pk, m⁺ − m⁻; e) with ‖e‖ ≤ B_e, m± binary, ⟨m⁺, m⁻⟩ = 0 |
-| `src/tshort.{h,c}` | Π_TShort's public side for a batch of up to W_D = 4 ciphertexts: M of (8), the commitment key and Com, the challenge in C_D, the verifier |
+| `src/tshort.{h,c}` | Π_TShort's public side for a batch of up to W_D = 16 ciphertexts: M of (8), the commitment key and Com of (11) with two binding rows, the challenge in C_D, the verifier |
 | `src/mpc/trustee.cpp` | the trustees' MPC (§6) modulo q: distributed key generation, conversion pairs (Appendix E), Π*ModConv (Figure 5), CheckBound and the batched Π_TShort (Figure 6) |
 | `src/mpc/mpc.hpp` | the interface the trustees use (open, multiply, random bits) and the security-with-abort backend: MP-SPDZ's malicious honest-majority Shamir, as a library (`KARUTA_MPC=abort`) |
 | `src/mpc/robust.hpp` | the default backend, with guaranteed output delivery for 4 trustees and t = 1 (see "Guaranteed output delivery"). It uses MP-SPDZ's TLS networking and field type, not its protocols |
@@ -29,9 +29,9 @@ Code from the other repositories in `~/projects/mixnets` is copied here and adap
 | `scripts/test-god.sh` | runs the trustees with one party deviating in each of sixteen ways (`KARUTA_CHEAT`) and checks every run still succeeds |
 | `scripts/paper-bench.sh`, `scripts/netem.sh` | the measurements behind the paper's numbers, and the WAN emulation they use (netem on the trustees' ports, as root) |
 | `baseline/`, `scripts/baseline.sh`, `scripts/baseline-fs.sh`, `scripts/validate.sh` | the MP-SPDZ baseline: the trustees' decryption written independently as MP-SPDZ programs (see "MP-SPDZ baseline") |
-| `params/shuffle-w4.sage`, `params/ballot.sage` and their `.h` | the LNP parameters in use, from LaZer's generator at Table 1's values. The other files in `params/` were generated for the previous draft's q |
+| `params/shuffle-w8.sage`, `params/ballot41.sage` and their `.h` | the LNP parameters in use, from LaZer's generator at Table 1's values (the ballot at κ_MSIS = 11, see "Parameters and sizes"). The other files in `params/` were generated for earlier drafts' q |
 | `params/lnp-tbox-codegen.sage`, `params/codegen.sage` | LaZer's parameter scripts, patched: F1 and pinned dimensions, q, γ and D |
-| `params/sweep/` | lattice-estimator scripts: Table 1's security (`calibrate38.py`) and the batch-size sweep of the previous draft |
+| `params/sweep/` | lattice-estimator scripts: Table 1's security (`calibrate41.py`; `calibrate38.py` for the draft of 2026-10-24) and the batch-size sweep of the draft of 2026-10-21 |
 | `third_party/MP-SPDZ/` | submodule: MP-SPDZ v0.4.4 plus five patches, branch `karuta-voting` of dfaranha/MP-SPDZ (M1 repeated sacrifice checks, M2 rounds with a deadline, M3 connection setup with a deadline, M4 fixed socket buffers, M5 a cap on received messages); its `libSPDZ.so` is built there |
 | `third_party/lazer/` | submodule: LaZer, branch `tbox-fixes` of dfaranha/lazer, with correctness fixes, a leak fix and speed-ups (`third_party/PATCHES-lazer.md`), built into `build/liblazer.a` |
 | `third_party/lattice-estimator/` | submodule: the lattice-estimator (malb/lattice-estimator), commit e4333d9 |
@@ -44,23 +44,23 @@ Code from the other repositories in `~/projects/mixnets` is copied here and adap
 git submodule update --init       # LaZer, MP-SPDZ, lattice-estimator (not recursive)
 git -C third_party/MP-SPDZ submodule update --init deps/SimpleOT deps/SimplestOT_C deps/simde deps/sse2neon deps/secure-join
 make            # needs FLINT, GMP, MPFR, libsodium, OpenSSL, Boost, cmake and unzip (HEXL is built once, a few minutes)
-make test       # the three test binaries, the CheckBound self-test, decryption on each MPC backend, a tau = 4 election, tampered boards
+make test       # the three test binaries, the CheckBound self-test, decryption on each MPC backend, a tau = 8 election, tampered boards
 make test-god   # the robust backend with one trustee deviating in each of sixteen ways
-make e2e TAU=16 # an election end to end (scripts/e2e.sh); tau must be a multiple of W_S = 4
-make validate   # both MP-SPDZ baselines against the trustees, on a fresh tau = 4 election
+make e2e TAU=16 # an election end to end (scripts/e2e.sh); tau must be a multiple of W_S = 8
+make validate   # both MP-SPDZ baselines against the trustees, on a fresh tau = 16 election
 make bench
 ```
 
-To regenerate a parameter header: `cd params && sage lnp-tbox-codegen.sage shuffle-w4.sage > shuffle-w4.h`. For Table 1's security estimates: `cd params && python3 sweep/calibrate38.py ../third_party/lattice-estimator`.
+To regenerate a parameter header: `cd params && sage lnp-tbox-codegen.sage shuffle-w8.sage > shuffle-w8.h`. For Table 1's security estimates: `cd params && python3 sweep/calibrate41.py ../third_party/lattice-estimator`.
 
-## Status (2026-10-24)
+## Status (2026-10-26)
 
-Everything below passes on the current design: `make test` (31 checks, a collusion test of Π_TShort and 20 tampered boards), the 16 GOD fault tests (with and without PRSS), `make validate`, and elections at τ = 4, 8 and 64 whose decrypted ballots are exactly the votes cast.
+Everything below passes on the current design: `make test` (31 checks, a collusion test of Π_TShort and 20 tampered boards), the 16 GOD fault tests (with and without PRSS), `make validate`, and elections at τ = 8 and 16 whose decrypted ballots are exactly the votes cast.
 
 | Part | State |
 |---|---|
 | Ring and BGV | 15 tests: arithmetic, CRT, units, σ₋₁, norms, samplers, the noise bounds of (4), encryption, re-encryption |
-| Π_Shuffle | W_S = 4 at Table 1's parameters (d = 128, no approximate infinity-norm proof): 8 tests, including tampered v_j, a tampered LNP response, a proof claiming fewer batches, a doubly re-encrypted output, a changed plaintext and re-randomised inputs |
+| Π_Shuffle | W_S = 8 at Table 1's parameters (d = 128, no approximate infinity-norm proof): 8 tests, including tampered v_j, a tampered LNP response, a proof claiming fewer batches, a doubly re-encrypted output, a changed plaintext and re-randomised inputs |
 | Π_Ballot | 8 tests, including overlapping m⁺ and m⁻, a non-ternary plaintext, and a ballot copied to another voter or election, all rejected |
 | MPC decryption | key generation, conversion pairs, Π*ModConv, CheckBound and the batched Π_TShort, with 4 trustees and t = 1 over TLS. Every proof verifies, and the same proof is rejected for a wrong plaintext or for a different batch size; a proof by colluding trustees of a plaintext outside R_p is rejected |
 | Guaranteed output delivery | the default backend. With one trustee deviating in any of sixteen ways, every other party finishes with the right plaintexts and verifying proofs |
@@ -69,29 +69,38 @@ Everything below passes on the current design: `make test` (31 checks, a collusi
 
 ## Parameters and sizes
 
-All of Table 1 is used as published. LaZer's generator, run on `params/shuffle-w4.sage` and `params/ballot.sage` with Table 1's q = 2^38 − 315, D = 9, γ = 1,020,436, κ_MLWE = 15 and κ_MSIS = 11, gives the shuffle's m₁ = 192 + 4 slack polynomials (Table 1's 196), m₂ = 64, η = 59, σ₃ = 1.55 · 2^13 and knowledge error 2^−127. That is 104.20 KiB = 106.70 KB per proof of 4 ballots, as in §7.1.
+Table 1 is used as published, except for the ballot proof's binding dimension (below). LaZer's generator, run on `params/shuffle-w8.sage` with Table 1's q = 2^41 − 859, D = 12, γ = 1,781,454, κ_MLWE = 16 and κ_MSIS = 11, gives the shuffle's m₁ = 384 + 8 slack polynomials (Table 1's 392), m₂ = 97, l_c = 64, η = 59, σ₃ = 1.55 · 2^14 and knowledge error 2^−127. That is 207,084 bytes per proof of 8 ballots, against §7.1's 207.12 KB.
 
-Security, core-SVP with the lattice-estimator at commit e4333d9 (`params/sweep/calibrate38.out`):
+**The ballot proof needs κ_MSIS = 11.** At the draft's κ_MSIS = 9, the lattice-estimator rates binding at 2^131.7 with the norm bound 2^31.56 that the draft uses, but LaZer's header states the bound as 2^33.95, and at that bound MSIS(9, 88) is only 2^106.9. κ_MSIS = 10 gives 2^123.5, and κ_MSIS = 11 gives 2^140.7 (MSIS(11, 89, 2^34.09)), with m₂ = 33 and a proof of 33,916 bytes instead of the draft's 33.35 KB. `params/ballot41.sage` uses 11.
+
+Security, core-SVP with the lattice-estimator at commit e4333d9 (`params/sweep/calibrate41.out`):
 
 | Instance | Estimate | Table 1 |
 |---|---|---|
-| ABDLOP hiding, MLWE(15, 43) | 2^134.9 | 2^134.9 |
-| ABDLOP binding, MSIS(11, 260, 2^33.75) | 2^129.9 | 2^129.9 |
-| Com(Y) hiding, MLWE(3, 7) over R_q | 2^243.1 | 2^243.1 |
-| BGV key, MLWE(2, 3) over R_q | 2^144.5 | 2^147.2 |
+| ABDLOP hiding, MLWE(16, 75) | 2^133.5 | 2^133.5 |
+| ABDLOP binding, MSIS(11, 489, 2^35.05) | 2^130.2 | 2^130.2 |
+| Ballot binding, MSIS(11, 89, 2^34.09) | 2^140.7 | 2^131.7 at MSIS(9, 88, 2^31.56) |
+| Com(Y) hiding, MLWE(3, 20) over R_q | 2^222.5 | 2^222.5 |
+| BGV key, MLWE(2, 3) over R_q, CBD₁ secrets | 2^131.5 | 2^133.5 |
 
-LaZer's header reports hiding as MLWE(15, 49) and binding as MSIS(11, 256, 2^33.75); both rate the same. The BGV figure differs from the paper by the same 2.6 bits as at the previous q, an estimator-version difference, well above 128 either way.
+LaZer's header reports hiding as MLWE(16, 81) and binding as MSIS(11, 481, 2^35.05); both rate the same. The draft's 2^133.5 for the BGV key holds for uniform ternary secrets; with CBD₁ secrets, as the code samples them, it is 2^131.5, still above 128.
 
-Measured sizes:
+**Com(Y) has two binding rows**, t ∈ R_q^(2 + n_Y) with Â₁ = [I₂ â], as in the draft's (11): with m₀ = 23, one row would not satisfy Lemma 14's m₀ log₂ 5 < 2 log₂ q. The second row adds one ring element to t, which is hashed but not part of the proof.
+
+Measured sizes (`e2e`, τ = 16):
 
 | Item | Bytes | Paper |
 |---|---|---|
-| Ciphertext (38 bits per coefficient) | 14,592 | 14.59 KB |
-| Π_Ballot proof | 33,292 | 33.29 KB |
-| Π_Shuffle proof per ballot and server | 30,323 (τ = 4), 31,463 (τ = 64); approaching 26,675 of LNP proof plus 4,864 of v_j | 31.54 KB |
-| Π_TShort proof | 29,721 per batch of 4, 7,430 per ballot | 7.42 KB |
+| Ciphertext (41 bits per coefficient) | 15,744 | 15.74 KB |
+| Π_Ballot proof | 33,916 | 33.35 KB (at κ_MSIS = 9) |
+| Π_Shuffle proof per ballot and server | 30,806 (τ = 16); approaching 25,886 of LNP proof plus 5,248 of v_j | 31.13 KB |
+| Π_TShort proof | 94,489 per batch of 16, 5,905 per ballot | 5.90 KB |
+
+Per ballot, with 4 mix servers each publishing its proof and output ciphertexts, the public transcript is 15.74 + 4 × (31.13 + 15.74) + 5.90 = 209.2 KB, Table 2's 209.16 KB.
 
 ## Measured
+
+> **These timings are for the draft of 2026-10-24** (tag `draft-2026-10-24`: q = 2^38 − 315, W_S = 4, Π_TShort on batches of W_D = 4 at 2.89 expected attempts), as are those in "End to end", the extrapolations and the baseline comparison. They have not been re-measured for the current design (q = 2^41 − 859, W_S = 8, W_D = 16 at 1.30 expected attempts), whose LNP proofs cover twice the ballots per proof and whose Π_TShort attempts cover four times the ciphertexts. The sizes in "Parameters and sizes" are current. The figures should be re-measured in one run, in a known machine state.
 
 On an Intel i7-10510U laptop, every process single-threaded, the 4 trustees as 4 processes over TLS on localhost, robust (GOD) backend unless noted. `scripts/paper-bench.sh`, 2026-10-24, on a quiet machine (a load monitor saw no other process above 30% CPU); logs in `build/paper-bench/`.
 
@@ -118,7 +127,7 @@ On an Intel i7-10510U laptop, every process single-threaded, the 4 trustees as 4
 2. **Voting:** each of τ voters picks one of 8 candidates, j, and casts Enc(pk, X^j) with a Π_Ballot proof bound to the election and the voter's credential; the bulletin board verifies it.
 3. **Mixing:** 4 mix servers shuffle in turn, each Π_Shuffle proof verified before the next server runs (`build/e2e cast`). The election's identifier is fixed beforehand (`e2e.sh` draws one) and given to `cast` and `verify`, never read from the board. The board is published as files: `credentials.bin` (each voter's credential), `ballots.bin` and `ballot-proofs.bin`, then per server s its output `mix-<s>.bin` and proof `shuffle-<s>.bin`; `mixed.bin` is the last output.
 4. **Verification of the board:** the key must be agreed by 3 trustees, the credentials must be the eligible voters', each once, every proof is checked again from the files alone, and `mixed.bin` must be the last server's output (`build/e2e verify`), as every trustee must before decrypting: the trustees' MPC assumes well-formed ciphertexts, with noise below B_Dec.
-5. **Decryption:** the trustees decrypt `mixed.bin` with Π*ModConv, and prove the plaintexts with one Π_TShort proof per batch of 4, verified; each writes `tally-P<i>.bin` and its proofs `dproofs-P<i>.bin`, and writes no tally if a proof fails.
+5. **Decryption:** the trustees decrypt `mixed.bin` with Π*ModConv, and prove the plaintexts with one Π_TShort proof per batch of 16, verified; each writes `tally-P<i>.bin` and its proofs `dproofs-P<i>.bin`, and writes no tally if a proof fails.
 6. **Check:** `mixed.bin` must be the last mix output, every trustee's decryption proofs must verify against it, and only valid ballots (X^j for a candidate j) are counted; the others are reported as invalid, since Π_Ballot proves only that a plaintext is ternary. With the test oracle `votes.bin` present, the plaintexts must also be exactly the votes cast, as multisets (`build/e2e check`).
 
 `scripts/test-board.sh` (part of `make test`) tampers with copies of the files, one at a time (the public key replaced or missing in two trustees' files, the ballots given to the trustees in cast order, ballots attributed to other voters or another election, a ballot copied with its proof and credential into another voter's slot, a credential outside the eligible ones, a mix output, a proof changed, truncated or missing, a plaintext), and checks that `e2e verify` or `e2e check` rejects each; a key replaced in one trustee's file only must still be accepted, outvoted by the others.
@@ -215,12 +224,12 @@ The linear extrapolation holds since commit 53784c9. Before it, every batch of a
 
 ### The paper
 
-- **Table 1 reproduces.** LaZer's generator gives Table 1's LNP parameters and sizes for the shuffle and the ballot at the published values, and the lattice-estimator gives its hiding and binding figures exactly (see "Parameters and sizes").
-- **B_Dec.** §7 gives B_Dec = 68,735, but p·B_E + ⌊p/2⌋ = 3·22,901 + 1 = 68,704 with the paper's own B_E = 22,901. `test_core` checks the latter.
+- **Table 1 reproduces, except the ballot's binding.** LaZer's generator gives Table 1's LNP parameters and sizes for the shuffle at the published values, and the lattice-estimator gives its hiding and binding figures exactly. The ballot proof needs κ_MSIS = 11 instead of 9 for 128-bit binding at the norm bound LaZer states, and the BGV key is 2^131.5 rather than 2^133.5 with CBD₁ secrets (see "Parameters and sizes").
+- **B_Dec.** The draft of 2026-10-24 gave B_Dec = 68,735, but p·B_E + ⌊p/2⌋ = 68,704; the draft of 2026-10-26 has 68,704. `test_core` checks it.
 - **Π_TShort's verifier must check x_p ∈ R_p.** The relation fixes x_p only modulo p, so colluding trustees could publish x_p + p·δ, proven with E − δ, and turn a 1 into a 4 or a −2, dropping that vote. `tshort_verify` now checks ‖x_p‖∞ ≤ ⌊p/2⌋; a test in which all trustees collude this way (`KARUTA_COLLUDE=1`, in `make test`) verified before the fix and is rejected now.
 - **Ballot proofs are bound to the election and the voter.** Π_Ballot's hash covered pk, the ciphertext and t_A1 only, so a valid ballot could be copied and cast again by another voter, which biases the tally towards the copied vote (the ballot-copying attack on Helios). The hash now also covers a context: the election's identifier and the voter's credential (`ballot_context`), which may be an identity or a pseudonymous credential. The verifier takes the identifier as an input, not from the board, and requires the credentials to be the eligible ones, each once: otherwise a board could copy a ballot, proof and credential into another voter's slot. It reveals nothing new: the board already links each ballot to its credential, and the mix-net takes only the ciphertexts. In `e2e` the credentials are stand-ins derived from the voter's index.
 - **The trustees must verify the board before decrypting.** Π*ModConv and Π_TShort hide the key only for ciphertexts whose noise is below B_Dec, which the decryption itself does not check.
-- **Appendix E's bits per attempt.** The text says 2^16.7 shared bits per attempt. One attempt on a batch of 4 consumes 2^19.07 (2^17.07 per ballot): y_K 77,824, y_C 139,264, r 20,480 and the comparison masks 311,296. Per election of 2^12 ballots that is 2^30.60, which matches §7's 2^30.6 (without the conversion pairs).
+- **Appendix E's bits per attempt.** The draft of 2026-10-24 said 2^16.7 shared bits per attempt where one attempt consumed 2^19.07. The draft of 2026-10-26 says 2^20.6, which is what the code consumes on a batch of 16: y_K 86,016, y_C 622,592, r 47,104 and the comparison masks 839,680, 1,595,392 in all. Per election of 2^12 ballots, at 1.30 attempts per batch, that is 2^29.0, plus 2^27.9 for the conversion pairs, as in §7.
 
 ### LaZer
 
@@ -228,34 +237,34 @@ The toolbox prover fails silently without the optional approximate infinity-norm
 
 **LaZer's high-level `lnp_prover_*` API** is not used, for Π_Ballot either. It is untested in LaZer itself, and its statement setter asserts `state->N > 0` on the first call, indexes the caller's arrays from `QUADEQ_INPUT_OFF`, and dereferences `R2[i]` without checking `R2`. Both proofs drive `lnp_tbox_prove`/`lnp_tbox_verify` directly.
 
-### MP-SPDZ at q = 2^38 − 315
+### MP-SPDZ at q = 2^41 − 859
 
-MP-SPDZ's malicious Shamir checks its triples, squares and bits by sacrifice, which is 1/|F| ≈ 2^−38 sound per check, below its 40-bit default. Triples abort with `field_too_small`, and squares and bits silently run at 38 bits. The MP-SPDZ submodule repeats each sacrifice ⌈40/38⌉ = 2 times with fresh material (`third_party/PATCHES-MP-SPDZ.md`, M1), for 2^−76. The robust backend repeats its own checks the same way.
+MP-SPDZ's malicious Shamir checks its triples, squares and bits by sacrifice, which is 1/|F| sound per check. At the earlier drafts' 37- and 38-bit moduli that was below its 40-bit default: triples aborted with `field_too_small`, and squares and bits silently ran below 40 bits. The MP-SPDZ submodule repeats each sacrifice ⌈40 / log₂ q⌉ times with fresh material (`third_party/PATCHES-MP-SPDZ.md`, M1); at 41 bits that is once, for 2^−41, so the abort backend and the baseline now run as upstream would. The robust backend keeps two repetitions of its own checks (product checks, dealing checks and CheckBound's AND), for 2^−82 each, rather than the ⌈40/41⌉ = 1 the 40-bit target would allow.
 
 ## The trustees' MPC
 
 All shared values are Shamir sharings of degree 1 among the 4 trustees, modulo q.
 
-**Conversion pairs** (Appendix E). r′ = Σ_{j<24} 3^j d_j from 24 shared base-3 digits, each from two shared bits with b₁b₂ = 0 checked by opening the product. r′ is kept iff r′ < q, which accepts q/3^24 = 0.973. The comparison runs over the digits in a log-depth tree, with linear leaves ([d_j = q_j], [d_j < q_j]) from the one-hot encoding. Then r_q = r′ − ⌊q/2⌋ and r_q mod p = (d₀ − ⌊q/2⌋) mod p, so only [d₀] is kept besides [r_q].
+**Conversion pairs** (Appendix E). r′ = Σ_{j<26} 3^j d_j from 26 shared base-3 digits, each from two shared bits with b₁b₂ = 0 checked by opening the product. r′ is kept iff r′ < q, which accepts q/3^26 = 0.865. The comparison runs over the digits in a log-depth tree, with linear leaves ([d_j = q_j], [d_j < q_j]) from the one-hot encoding. Then r_q = r′ − ⌊q/2⌋ and r_q mod p = (d₀ − ⌊q/2⌋) mod p, so only [d₀] is kept besides [r_q].
 
 **Π*ModConv** (Figure 5). y_q = x_q + r_q is opened, the pair is discarded if ‖y_q‖∞ > ⌊q/2⌋ − B_Dec, and otherwise r_p is opened and x_p = (y_q − r_p) mod p.
 
-**Π_TShort**, batched (Figure 6). The ciphertexts are taken 4 at a time; the last batch may be smaller. Per attempt on a batch of n_b:
-- masks: y_K uniform on [−2^18, 2^18) from bits, y_C on [−2^33, 2^33), and r ternary from two bits;
-- t = Com(M y; r) is opened, with n_Y = 6 message rows (rows of absent ciphertexts are 0) and m₀ = 10;
+**Π_TShort**, batched (Figure 6). The ciphertexts are taken 16 at a time; the last batch may be smaller. Per attempt on a batch of n_b:
+- masks: y_K uniform on [−2^20, 2^20) from bits, y_C on [−2^37, 2^37), and r ternary from two bits;
+- t = Com(M y; r) is opened, with 2 binding rows, n_Y = 18 message rows (rows of absent ciphertexts are 0) and m₀ = 23;
 - c = H(pk, ciphertexts, plaintexts, t) with ω = 20, and [z] = [y] + c [w] locally;
 - CheckBound over the (4 + n_b) N coefficients; a rejection restarts the batch;
 - on acceptance, z and r are opened together.
 
-**CheckBound.** The test z ∈ [−B, B) becomes x = z + B′ + T ∈ [2T, 2B′), with x < 2B′ + 2T. A mask r uniform on [0, q) is generated with all 38 bits shared, and c = x + r is opened.
-- If c ≥ 2B′ and c ≥ 2^(log B′ + 2), no wrap is possible and the test reduces modulo 2B′ (a power of two): x is rejected iff r mod 2B′ lies in a public cyclic interval. These are two comparisons on the low 19 bits in the key block, or 34 in the quotient block, whose upper tree nodes are shared.
-- Otherwise, with probability about 2B′/q per coefficient, the full test is two 38-bit comparisons of r against the cyclic interval (c − 2B′, c − 2T] mod q.
+**CheckBound.** The test z ∈ [−B, B) becomes x = z + B′ + T ∈ [2T, 2B′), with x < 2B′ + 2T. A mask r uniform on [0, q) is generated with all 41 bits shared, and c = x + r is opened.
+- If c ≥ 2B′ and c ≥ 2^(log B′ + 2), no wrap is possible and the test reduces modulo 2B′ (a power of two): x is rejected iff r mod 2B′ lies in a public cyclic interval. These are two comparisons on the low 21 bits in the key block, or 38 in the quotient block, whose upper tree nodes are shared.
+- Otherwise, with probability about 2B′/q per coefficient, the full test is two 41-bit comparisons of r against the cyclic interval (c − 2B′, c − 2T] mod q.
 - All comparisons run in a log-depth tree (`cmp_tree`): each bit gives a linear pair ([a_j = r_j], [a_j < r_j]), segments combine as (E_h·E_l, G_h + E_h·G_l), products with a known-zero G are skipped, and E is computed only where a parent needs it.
-- The AND over all coefficients is Σ ρ_k (1 − ok_k) for shared random ρ_k, opened: 0 iff all pass, and otherwise uniform. That is one round of products instead of a tree; it is repeated twice, for 2^−76.
+- The AND over all coefficients is Σ ρ_k (1 − ok_k) for shared random ρ_k, opened: 0 iff all pass, and otherwise uniform. That is one round of products instead of a tree; it is repeated twice, for 2^−82.
 
-**The masks' r < q check.** q − 1 has its top 29 bits set and its low 9 bits equal to 196. So r ≥ q iff L = Σ (1 − r_i) over the top bits is 0 and the low 9 bits of r exceed 196. Y = L + 1 − [196 < r_low] is 0 iff r ≥ q, and ρ·Y is opened: about 12 products per mask instead of 37.
+**The masks' r < q check.** q − 1 has its top 31 bits set and its low 10 bits equal to 164. So r ≥ q iff L = Σ (1 − r_i) over the top bits is 0 and the low 10 bits of r exceed 164. Y = L + 1 − [164 < r_low] is 0 iff r ≥ q, and ρ·Y is opened: a 10-bit comparison per mask instead of a 41-bit one. A mask is redrawn with probability 859/2^41 ≈ 2^−31.3.
 
-**Shared bits** come from squares: a² is opened from the degree-2 points a_i², masked by a pseudo-random zero sharing derived from the PRSS keys, with no resharing, and the bit is (a/√(a²) + 1)/2. The square root uses an addition chain for x^((q−5)/8): 34 squarings and 8 products. Each bit costs 2 field elements per trustee.
+**Shared bits** come from squares: a² is opened from the degree-2 points a_i², masked by a pseudo-random zero sharing derived from the PRSS keys, with no resharing, and the bit is (a/√(a²) + 1)/2. The square root uses an addition chain for x^((q−5)/8) = x^(2^38 − 108): 39 squarings and 9 products. Each bit costs 2 field elements per trustee.
 
 ### Guaranteed output delivery
 
@@ -269,7 +278,7 @@ MP-SPDZ has nothing robust to patch: its malicious Shamir aborts on any inconsis
 - **Elimination.** An identified party is eliminated at every honest party alike, cut off, and ignored from then on; with t = 1 the checks are then skipped. Eliminations made during key generation carry over to decryption (`eliminated-P<i>.txt`).
 - **Omissions.** Every round has a deadline (`KARUTA_TIMEOUT`, default 60 s, patch M2), and so does connection setup (`KARUTA_SETUP_TIMEOUT`, default 60 s, patch M3). A peer that misses one is silent from then on and is eliminated at the next dealing check, whose broadcast it misses. The protocol is GOD in the synchronous model (lock-step rounds, synchronised clocks, a known delivery bound); the per-party deadlines approximate it. The gap: the corrupt trustee can hold an honest one until its deadline, and if that party's next step then took longer than another honest party's by more than the remaining margin, the other would count it as silent. So no honest step costs more because of what the corrupt party sends: openings decode with the same work whatever the shares (two candidate lines, always), fallbacks are decided on broadcast values, and messages are capped. The corrupt trustee can still make every round last up to the deadline, which the model allows.
 - **Message sizes are capped** before anything is allocated (patch M5): at the size the round expects, by default the largest message the party itself sends in it, since rounds are symmetric. A longer message makes its sender silent.
-- **Messages** carry field elements at 38 bits. Sockets use fixed 4 MB buffers (patch M4, `KARUTA_SOCKBUF`): with the kernel's autotuning, TLS with `TCP_NODELAY` moved only 64–250 KB per round trip under WAN latency.
+- **Messages** carry field elements at 41 bits, packed. Sockets use fixed 4 MB buffers (patch M4, `KARUTA_SOCKBUF`): with the kernel's autotuning, TLS with `TCP_NODELAY` moved only 64–250 KB per round trip under WAN latency.
 
 `scripts/test-god.sh [party]` (or `make test-god`) runs one ballot with that party, 2 by default, deviating in each way. Each run must end with correct plaintexts, verifying proofs and every other process exiting 0. With a 3 s round deadline and a 5 s setup deadline, all sixteen pass, also with `KARUTA_NO_PRSS=1`.
 
@@ -293,11 +302,11 @@ MP-SPDZ has nothing robust to patch: its malicious Shamir aborts on any inconsis
 
 ## MP-SPDZ baseline
 
-`baseline/karuta_decrypt.mpc` is the trustees' decryption written as an MP-SPDZ program, independently of `src/mpc/` (only the algorithm is shared), and run on MP-SPDZ's `malicious-shamir-party.x` (security with abort, built from the submodule since patch M1 is needed at this field size). It is plain MP-SPDZ style: no fast path, no node sharing, no zero skipping. Its conversion pairs are its own construction, r′ = 3u + d with u from 37 bits (correct for any q ≡ 1 mod 3, accepting 2/3), so it shares no code path with the trustees' pairs. Its challenge comes from opened randomness.
+`baseline/karuta_decrypt.mpc` is the trustees' decryption written as an MP-SPDZ program, independently of `src/mpc/` (only the algorithm is shared), and run on MP-SPDZ's `malicious-shamir-party.x` (security with abort, built from the submodule since patch M1 is needed at this field size). It is plain MP-SPDZ style: no fast path, no node sharing, no zero skipping. Its conversion pairs are its own construction, r′ = 3u + d with u from 40 bits (correct for any q ≡ 1 mod 3, accepting 2/3), so it shares no code path with the trustees' pairs. Its challenge comes from opened randomness.
 
 The **Fiat–Shamir variant** (`scripts/baseline-fs.sh`, `baseline/karuta_fs_*.mpc`) splits each proof at the hash, with three programs that keep their secrets in MP-SPDZ's persistence: `karuta_fs_decrypt` computes every plaintext, then per batch and attempt `karuta_fs_commit` opens t, `baseline-io fs-challenge` computes c with `tshort_challenge`, and `karuta_fs_respond` runs CheckBound and opens z and r on acceptance. `baseline-io fs-check` then verifies every proof with `tshort_verify`.
 
-Both baselines need the number of ciphertexts to be a multiple of W_D = 4. `make validate` runs them on a fresh τ = 4 election against the robust and the abort trustees: their plaintexts are exactly the votes cast and identical to the trustees' tally, ciphertext by ciphertext, and their proofs hold. A proof with one z coefficient changed is rejected.
+Both baselines need the number of ciphertexts to be a multiple of W_D = 16. `make validate` runs them on a fresh τ = 16 election against the robust and the abort trustees: their plaintexts are exactly the votes cast and identical to the trustees' tally, ciphertext by ciphertext, and their proofs hold. A proof with one z coefficient changed is rejected.
 
 **Comparison**, τ = 8 (two batches), the same election, localhost, 4 parties, everything single-threaded. Per attempt is the whole decryption divided by the Π_TShort attempts; an attempt covers a batch of 4 ballots.
 
@@ -313,5 +322,5 @@ Per attempt, the robust backend is about 18× faster than the MP-SPDZ program, s
 ## Next steps
 
 1. **Lock-step deadlines, if the prototype should realise the synchronous model exactly** rather than approximate it: identical absolute round deadlines on synchronised clocks, re-anchored at every broadcast (from agreed timestamps) so that a crash stalls for a few rounds' worth of Δ, not until the schedule catches up. About half a day. Without it, framing an honest trustee needs it to be slower than another by more than the timing margin with no lever left to the corrupt one (see "Guaranteed output delivery").
-2. **More Π_TShort speed.** What's left is inherent to the protocol: 38 shared bits and an exact r < q check per comparison mask, and two comparisons per coefficient. Single-threaded, as everything here.
+2. **More Π_TShort speed.** What's left is inherent to the protocol: 41 shared bits and an exact r < q check per comparison mask, and two comparisons per coefficient. Single-threaded, as everything here.
 3. **Notes for the paper** are drafted for the authors, outside this repository.

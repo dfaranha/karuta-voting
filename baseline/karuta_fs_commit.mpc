@@ -11,12 +11,12 @@ exec(open('Programs/Source/karuta_common.py').read())
 bb = regint(public_input())
 nct = regint(public_input())
 pkA = [[read_poly() for j in range(K)] for i in range(K)]
-ka = [read_poly() for kk in range(M0 - 1)]
-kA = [[read_poly() for kk in range(M0 - 1 - ROWS)] for i in range(ROWS)]
+ka = [[read_poly() for kk in range(KA)] for j in range(BIND)]
+kA = [[read_poly() for kk in range(KY)] for i in range(ROWS)]
 c1s = [[read_poly() for j in range(K)] for b in range(WD)]
 
 y, r = sample_yr()
 sint.write_to_file([a.get_vector() for a in y + r], 4 * N + nct * N)
 t = commit_y(y, r, pkA, c1s, ka, kA)
-for i in range(1 + ROWS):
+for i in range(T):
     print_ln('T %s %s', bb * PB + i, t[i].get_vector())

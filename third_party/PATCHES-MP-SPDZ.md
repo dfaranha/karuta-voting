@@ -8,15 +8,15 @@ Its own submodules are not all needed: `libSPDZ.so` and `malicious-shamir-party.
 
 **File:** `Protocols/MaliciousRepPrep.hpp`
 
-**The problem:** malicious honest-majority Shamir (`MaliciousShamirShare`) checks its preprocessed triples, squares and bits by sacrifice: one random challenge t per batch, which a cheating party survives with probability 1/|F|. The trustees compute modulo the BGV modulus, q = 2^38 − 315 (2^37 − 571 in the paper's previous draft), so 1/|F| ≈ 2^−38, below MP-SPDZ's default statistical security of 40 bits.
+**The problem:** malicious honest-majority Shamir (`MaliciousShamirShare`) checks its preprocessed triples, squares and bits by sacrifice: one random challenge t per batch, which a cheating party survives with probability 1/|F|. The trustees compute modulo the BGV modulus. In the paper's drafts of 2026-10-21 and 2026-10-24 that was q = 2^37 − 571 and 2^38 − 315, so 1/|F| ≈ 2^−38, below MP-SPDZ's default statistical security of 40 bits. The current q = 2^41 − 859 is above it.
 - **Triples:** upstream rejects the field in `check_field_size`, which throws `field_too_small` at the first multiplication.
-- **Squares and bits:** upstream runs one repetition without checking, so random bits would silently get only 38-bit soundness.
+- **Squares and bits:** upstream runs one repetition without checking, so random bits would silently get only log₂ q-bit soundness.
 
-**The fix:** `sacrifice_repetitions<F>()` = ⌈security / log₂|F|⌉, which is 2 here. Each repetition uses fresh check material and a fresh challenge:
+**The fix:** `sacrifice_repetitions<F>()` = ⌈security / log₂|F|⌉: 2 at the earlier 37- and 38-bit moduli, 1 at the current 41-bit one, where the patch changes nothing. Each repetition uses fresh check material and a fresh challenge:
 - **Triples:** a fresh (a′_r, c′_r = a′_r·b) per repetition. Reusing a′ under two challenges would reveal a.
 - **Squares and bits:** fresh (f_r, h_r) per repetition.
 
-The soundness error is then 2^−76 per batch (2^−74 at the previous 37-bit q). The cost is one extra set of check material per repetition: 2 auxiliary products per triple instead of 1.
+The soundness error is then 2^−76 per batch at the 38-bit q (2^−74 at the 37-bit one), and 2^−41 at the current q. The cost is one extra set of check material per repetition: 2 auxiliary products per triple instead of 1.
 
 The rest of MP-SPDZ's malicious Shamir is unchanged. An opening checks that 2t + 1 shares are consistent, so there is no field-size issue there, and any inconsistency aborts.
 
