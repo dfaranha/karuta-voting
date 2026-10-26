@@ -38,11 +38,11 @@ extern "C" {
 
 /* Table 1: W_D, omega, B'_K = 2^18, B'_C = 2^33, m0 = 10, n_Y = 6
  * (kappa_Y = m0 - 1 - n_Y = 3). */
-#define TS_WD 		4
+#define TS_WD 		16
 #define TS_OMEGA 	20
-#define TS_LOG_BK 	18
-#define TS_LOG_BC 	33
-#define TS_M0 		10
+#define TS_LOG_BK 	20
+#define TS_LOG_BC 	37
+#define TS_M0 		23
 #define TS_LK 		(2 * BGV_K)
 #define TS_ROWS 	(BGV_K + TS_WD)
 /* The longest witness, for a full batch. */

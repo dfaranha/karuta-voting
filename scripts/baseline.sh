@@ -16,7 +16,7 @@ cd "$work"
 [ -e Player-Data/P3.pem ] || bash "$spdz/Scripts/setup-ssl.sh" 4 Player-Data > ssl.log 2>&1
 cp "$root"/baseline/*.mpc "$root/baseline/karuta_common.py" Programs/Source/
 nct=$(od -An -t u4 -j 12 -N 4 "$dir/mixed.bin" | tr -d ' ')
-python3 "$spdz/compile.py" -P 274877906629 karuta_decrypt "$nct" > compile.log 2>&1
+python3 "$spdz/compile.py" -P 2199023254693 karuta_decrypt "$nct" > compile.log 2>&1
 "$root/build/baseline-io" prepare "$dir" "$work"
 # the public input is named after the compiled program, argument included
 mv Programs/Public-Input/karuta_decrypt "Programs/Public-Input/karuta_decrypt-$nct"

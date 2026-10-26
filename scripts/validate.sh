@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Cross-validation against the independent MP-SPDZ implementation (baseline/):
-# validate.sh [tau = 4, a multiple of W_S = 4]. On a fresh election in build/validate:
+# validate.sh [tau = 16, a multiple of W_S = 8 and of W_D = 16, as the
+# MP-SPDZ baselines need]. On a fresh election in build/validate:
 #   1. the trustees decrypt on the robust backend; the single-program
 #      baseline's plaintexts must equal their tally and the votes, and its
 #      proofs must hold (t = Com(M z - c nu; r));
@@ -13,7 +14,7 @@ set -eo pipefail
 # deviations and test-only modes must not leak into the comparison
 unset KARUTA_CHEAT KARUTA_COLLUDE
 root=$(cd "$(dirname "$0")/.." && pwd)
-tau=${1:-4}
+tau=${1:-16}
 dir=$root/build/validate
 mkdir -p "$dir"
 cd "$root"

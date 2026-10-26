@@ -234,8 +234,8 @@ unsigned __int128 ring_norm2_sqr(const nmod_poly_t a) {
 	return norm;
 }
 
-/* Rejection on Q_BITS-bit words: q is within 315 of 2^38, so a redraw happens
- * with probability 2^-29.7 per coefficient. */
+/* Rejection on Q_BITS-bit words: q is within 859 of 2^41, so a redraw happens
+ * with probability 2^-31.3 per coefficient. */
 void ring_sample_uniform(nmod_poly_t a, prg_t *prg) {
 	uint64_t buf[RING_N];
 	const uint64_t mask = ((uint64_t) 1 << Q_BITS) - 1;

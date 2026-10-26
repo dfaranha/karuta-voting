@@ -99,8 +99,8 @@ test: all
 	scripts/run-trustees.sh 4 1 14000 selftest
 	KARUTA_COLLUDE=1 scripts/run-trustees.sh 4 1
 	KARUTA_MPC=abort scripts/run-trustees.sh 4 1
-	scripts/e2e.sh 4
-	scripts/test-board.sh 4
+	scripts/e2e.sh 8
+	scripts/test-board.sh 8
 
 # an election end to end: key generation, voting, 4 mixes, decryption, check
 TAU = 16
@@ -119,7 +119,7 @@ baseline-fs: $(BUILD)/baseline-io
 	scripts/baseline-fs.sh
 
 # both MP-SPDZ baselines against the trustees (robust and abort backends) on a
-# fresh tau = 4 election: plaintexts, tallies and proofs (about 5 minutes)
+# fresh tau = 16 election: plaintexts, tallies and proofs
 validate: all $(BUILD)/baseline-io
 	$(MAKE) -C $(SPDZ_DIR) malicious-shamir-party.x
 	scripts/validate.sh

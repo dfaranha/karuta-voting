@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # The public checks reject a tampered bulletin board or decryption, on copies
-# of the election left by scripts/e2e.sh: test-board.sh [tau = 4] [dir].
+# of the election left by scripts/e2e.sh: test-board.sh [tau = 8] [dir].
 # Each case changes one file and expects build/e2e verify (the board) or
 # build/e2e check (a trustee's plaintexts and proofs) to fail.
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
-tau=${1:-4}
+tau=${1:-8}
 src=${2:-$root/build/election}
 work=$root/build/board-test
 e2e=$root/build/e2e

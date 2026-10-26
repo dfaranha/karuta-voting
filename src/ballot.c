@@ -27,14 +27,14 @@
 #include <flint/nmod.h>
 
 #include "lazer.h"
-#include "../params/ballot.h"
+#include "../params/ballot41.h"
 
 #include "ballot.h"
 #include "lnp_iso.h"
 #include "randombytes.h"
 #include "io.h"
 
-#define PARAMS 	ballot_params
+#define PARAMS 	ballot41_params
 /* s1 slots, in proof-ring elements */
 #define S_MP 	0
 #define S_MM 	KISO

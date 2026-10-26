@@ -146,7 +146,7 @@ static void gen_digits(MPC& mpc, size_t n,
  * Bit j gives the pair (E_j, G_j) = ([a_j = r_j], [a_j < r_j]): (1 - r_j, r_j)
  * for a_j = 0 and (r_j, 0) for a_j = 1, both linear. Adjacent segments, high
  * h and low l, combine as (E, G) = (E_h E_l, G_h + E_h G_l), so a balanced
- * tree over the bits takes ceil(log2 nbits) rounds (6 for 38 bits), all
+ * tree over the bits takes ceil(log2 nbits) rounds (6 for 41 bits), all
  * comparisons together. Products with a G known to be 0 are skipped, E is
  * computed only where a parent needs it, and a node is computed once for
  * all comparisons on the same source with the same public bits in its
@@ -464,8 +464,8 @@ static void lt_q_base3(MPC& mpc, const std::vector<Digit>& dg, size_t n,
 }
 
 /* `count` conversion pairs ([r_q], [d_0]) as in Appendix E: r' =
- * sum_(j < np) 3^j d_j from np = ceil(log_3 q) shared base-3 digits (24 for
- * q = 2^38 - 315), kept iff r' < q (acceptance q / 3^np = 0.973), decided by
+ * sum_(j < np) 3^j d_j from np = ceil(log_3 q) shared base-3 digits (26 for
+ * q = 2^41 - 859), kept iff r' < q (acceptance q / 3^np = 0.865), decided by
  * the comparison above. Then r_q = r' - floor(q/2) is uniform on the centred
  * representatives, and r_q mod p is (d_0 - floor(q/2)) mod p, so only [d_0]
  * is kept besides [r_q]. */
@@ -624,7 +624,7 @@ static void mask_reject(MPC& mpc, const Masks& cand, size_t B,
 }
 
 /* `count` masks, each kept only if r < q (rejected with probability
- * 315 / 2^38). */
+ * 859 / 2^41). */
 static void gen_masks(MPC& mpc, size_t count,
 		Masks& m) {
 	m.bits.assign(QBITS, {});

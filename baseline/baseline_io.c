@@ -47,7 +47,7 @@
 #include "bgv.h"
 #include "tshort.h"
 
-#define PB 	16	/* proof line index stride per batch; PB in karuta_common.py too */
+#define PB 	32	/* proof line index stride per batch; PB in karuta_common.py too */
 #include "io.h"
 
 static void put_poly(FILE *f, const nmod_poly_t a) {

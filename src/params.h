@@ -17,14 +17,15 @@
 #define flint_rand_set_seed 	flint_randseed
 #endif
 
-/* The modulus q = 2^38 - 315: the largest prime q = 5 mod 8 below 2^38 whose
- * q - 1 has an even divisor GAMMA in the window LNP compression needs. Being
+/* The modulus q = 2^41 - 859: the largest prime q = 5 mod 8 below 2^41 whose
+ * q - 1 has an even divisor GAMMA in the window LNP compression needs
+ * (Section 7, Step 4, of the 2026-10-26 draft). Being
  * 5 mod 8, X^N + 1 splits into exactly two irreducible factors X^(N/2) -+ r
  * with r^2 = -1, so R_q is a product of two fields and there is no NTT
  * modulo q. */
-#define RING_Q 		274877906629ULL
+#define RING_Q 		2199023254693ULL
 /* Bits of q, the width of a uniform coefficient. */
-#define Q_BITS 	38
+#define Q_BITS 	41
 /* Degree of R_q. */
 #ifndef RING_N
 #define RING_N 		1024
@@ -32,7 +33,7 @@
 /* Degree of each CRT factor. */
 #define HALF 	(RING_N / 2)
 /* The divisor of q - 1 used by the LNP proof compression (Table 1). */
-#define GAMMA 	1020436
+#define GAMMA 	1781454
 
 /* BGV: module rank k, plaintext modulus p, CBD_1 secrets and noise. */
 #define BGV_K 		2

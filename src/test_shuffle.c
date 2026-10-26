@@ -21,7 +21,7 @@
 #endif
 
 #ifndef TAU
-#define TAU 	4
+#define TAU 	8
 #endif
 
 static int run_test = 1, run_bench = 1;

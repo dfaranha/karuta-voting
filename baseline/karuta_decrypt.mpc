@@ -4,11 +4,11 @@
 # rather than from src/mpc/:
 #
 #   per ciphertext: [x_q] = c2 - <[s], c1>; Pi*_ModConv with conversion pairs
-#   r' = 3u + d (u from 37 bits, accepted iff r' < q);
-#   per batch of W_D = 4 ciphertexts: Pi_TShort with uniform masks y from
+#   r' = 3u + d (u from 40 bits, accepted iff r' < q);
+#   per batch of W_D = 16 ciphertexts: Pi_TShort with uniform masks y from
 #   bits, ternary r, Y = M y, t = Com(Y; r) opened, z = y + c w, and
 #   CheckBound by bit-shared masks: x = z + S opened as c' = x + mask, and
-#   x in [lo, hi) iff mask in (c' - hi, c' - lo] mod q, two 38-bit
+#   x in [lo, hi) iff mask in (c' - hi, c' - lo] mod q, two 41-bit
 #   comparisons per coefficient (log-depth tree), AND by a random
 #   combination; on acceptance z and r are opened.
 #
@@ -18,7 +18,7 @@
 # hash (baseline-io checks the proof against the printed t and c). The
 # number of ciphertexts must be a multiple of W_D.
 #
-# Compile: compile.py -P 274877906629 karuta_decrypt <max ciphertexts>
+# Compile: compile.py -P 2199023254693 karuta_decrypt <max ciphertexts>
 # Inputs (baseline-io prepare): Programs/Public-Input/karuta_decrypt and
 # Player-Data/Input-P0-0 (the secret key, from party 0).
 

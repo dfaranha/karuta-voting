@@ -8,20 +8,20 @@ from Compiler.library import for_range, do_while, if_, if_e, else_, print_ln, pu
 N = 1024
 K = 2
 P = 3
-Q = 274877906629            # 2^38 - 315 (the 2026-10-24 draft)
-QB = 38
-UB = 37                     # bits of u in the pairs r' = 3 u + d
+Q = 2199023254693           # 2^41 - 859 (the 2026-10-26 draft)
+QB = 41
+UB = 40                     # bits of u in the pairs r' = 3 u + d
 HALF = Q // 2
 M3 = Q // 3                 # q = 3 m + 1
-LGK, LGC = 18, 33           # B'_K = 2^18, B'_C = 2^33
+LGK, LGC = 20, 37           # B'_K = 2^20, B'_C = 2^37
 OMEGA = 20
-M0 = 10
-WD = 4                      # ciphertexts per Pi_TShort proof (W_D)
+M0 = 23
+WD = 16                     # ciphertexts per Pi_TShort proof (W_D)
 ROWS = K + WD               # message rows n_Y of the commitment to Y
 INV3 = pow(3, Q - 2, Q)
 NW = (2 * K + WD) * N         # coefficients of z = (s, eps, E^(0..WD-1))
 NK = 2 * K * N                # the key block
-PB = 16                       # proof line index stride per batch: T, Z, R b * PB + i (PB in baseline_io.c too)
+PB = 32                       # proof line index stride per batch: T, Z, R b * PB + i (PB in baseline_io.c too)
 
 def read_poly():
     a = cint.Array(N)
@@ -168,7 +168,7 @@ def gen_masks(size, mbits, mval):
 
 def check_bound(z, S, lo, hi):
     """ AND_k [z_k + S_k in [lo_k, hi_k)], opened, with S, lo, hi public
-    cint vectors; all 38 bits of the masks """
+    cint vectors; all 41 bits of the masks """
     size = z.length
     mbits = [sint.Array(size) for j in range(QB)]
     mval = sint.Array(size)

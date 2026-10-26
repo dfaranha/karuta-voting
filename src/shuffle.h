@@ -40,7 +40,7 @@
 
 /* Messages per commitment and proof. */
 #ifndef SHUFFLE_W
-#define SHUFFLE_W 	4
+#define SHUFFLE_W 	8
 #endif
 
 /* Opaque: the LaZer commitments and proofs of a shuffle. */
