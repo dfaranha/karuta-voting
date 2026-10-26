@@ -33,7 +33,7 @@ Code from the other repositories in `~/projects/mixnets` is copied here and adap
 | `params/lnp-tbox-codegen.sage`, `params/codegen.sage` | LaZer's parameter scripts, patched: F1 and pinned dimensions, q, γ and D |
 | `params/sweep/` | lattice-estimator scripts: Table 1's security (`calibrate41.py`; `calibrate38.py` for the draft of 2026-10-24) and the batch-size sweep of the draft of 2026-10-21 |
 | `third_party/MP-SPDZ/` | submodule: MP-SPDZ v0.4.4 plus five patches, branch `karuta-voting` of dfaranha/MP-SPDZ (M1 repeated sacrifice checks, M2 rounds with a deadline, M3 connection setup with a deadline, M4 fixed socket buffers, M5 a cap on received messages); its `libSPDZ.so` is built there |
-| `third_party/lazer/` | submodule: LaZer, branch `tbox-fixes` of dfaranha/lazer, with correctness fixes, a leak fix and speed-ups (`third_party/PATCHES-lazer.md`), built into `build/liblazer.a` |
+| `third_party/lazer/` | submodule: LaZer, branch `skip-zeros` of dfaranha/lazer, with correctness fixes, leak fixes and speed-ups (`third_party/PATCHES-lazer.md`), built into `build/liblazer.a` |
 | `third_party/lattice-estimator/` | submodule: the lattice-estimator (malb/lattice-estimator), commit f31b86f |
 | `third_party/estimator.py` | copied from LaZer, which the parameter scripts load |
 | `docs/DEVELOPMENT-2026-10-21.md` | the development log of the previous design |

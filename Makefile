@@ -12,7 +12,7 @@ CORE    = $(SRC)/ring.c $(SRC)/bgv.c
 HEADERS = $(wildcard $(SRC)/*.h)
 
 # LaZer, for the LNP proofs: the submodule third_party/lazer (branch
-# tbox-fixes of dfaranha/lazer, changes in third_party/PATCHES-lazer.md). Its
+# skip-zeros of dfaranha/lazer, changes in third_party/PATCHES-lazer.md). Its
 # own Makefile builds HEXL (with cmake) and Falcon inside the submodule; this
 # one compiles LaZer itself.
 LAZER_DIR  = third_party/lazer
