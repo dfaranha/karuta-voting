@@ -1,5 +1,9 @@
 CC      = gcc
-CFLAGS  = -O3 -march=native -mtune=native -std=gnu11 -Wall -Wextra -Wno-unused-parameter -ggdb -pthread
+# The election's mix servers, as in the other codebases benchmarked against
+# this one: make CONFIG="-DMIXERS=<servers>" (see src/params.h); the voters and
+# candidates are arguments of scripts/e2e.sh. Run make clean after changing it.
+CONFIG ?=
+CFLAGS  = -O3 -march=native -mtune=native -std=gnu11 -Wall -Wextra -Wno-unused-parameter -ggdb -pthread $(CONFIG)
 LIBS    = -lflint -lgmp -lm
 
 SRC     = src
@@ -29,7 +33,7 @@ SPDZ_DIR  = third_party/MP-SPDZ
 SPDZ_LIB  = $(SPDZ_DIR)/libSPDZ.so
 CXX       = clang++
 CXXFLAGS  = -O3 -march=native -g -std=c++20 -pthread -DUSE_GF2N_LONG \
-            '-DPREP_DIR="Player-Data/"' '-DSSL_DIR="Player-Data/"' -I$(SPDZ_DIR) -I$(SPDZ_DIR)/deps -Isrc
+            '-DPREP_DIR="Player-Data/"' '-DSSL_DIR="Player-Data/"' -I$(SPDZ_DIR) -I$(SPDZ_DIR)/deps -Isrc $(CONFIG)
 SPDZ_LIBS = -L$(SPDZ_DIR) -Wl,-rpath,$(abspath $(SPDZ_DIR)) -lSPDZ -lflint -lgmpxx -lgmp \
             -lsodium -lssl -lcrypto -lboost_filesystem -lboost_iostreams -lm -pthread
 MPC_C     = $(SRC)/ring.c $(SRC)/bgv.c $(SRC)/fastrandombytes.c $(SRC)/randombytes.c $(SRC)/tshort.c $(SRC)/sha224-256.c $(SRC)/io.c

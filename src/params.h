@@ -41,8 +41,24 @@
 #define B_KEY 	1
 #define B_ERR 	1
 
-/* Number of mix servers and of trustees (the example values of the paper). */
+/* Number of mix servers and of trustees (the example values of the paper).
+ * The elections benchmarked against each other share the knobs MSGS, NCAND,
+ * MIXERS and PARTIES, as make CONFIG="-D..."; here the voters and candidates
+ * are arguments of scripts/e2e.sh, MIXERS sets XI1 and PARTIES must match the
+ * 4 trustees that script runs. The trustees' bounds follow XI1 (bgv_bounds),
+ * but the code is built and tested for at most the paper's 4 servers. */
+#if defined(MIXERS) && !defined(XI1)
+#define XI1 	MIXERS
+#endif
+#ifndef XI1
 #define XI1 	4
+#endif
+#if XI1 < 1 || XI1 > 4
+#error "karuta-voting: MIXERS (XI1) can be 1 to 4, the servers the code is built and tested for"
+#endif
+#if defined(PARTIES) && PARTIES != 4
+#error "karuta-voting: scripts/e2e.sh runs 4 trustees, so PARTIES can only be 4"
+#endif
 #define XI2 	4
 
 #endif /* PARAMS_H */

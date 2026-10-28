@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# An election end to end on localhost (Phase 4): e2e.sh [tau = 16] [dir].
+# An election end to end on localhost (Phase 4):
+#   e2e.sh [tau = 16] [dir] [candidates = 8]; the mix servers are XI1, set at
+#   build time with make CONFIG="-DMIXERS=..." (src/params.h).
 #   1. 4 trustees generate the key (MPC): each writes the key it saw opened,
 #      pk-P<i>.bin, and its shares, share-P<i>.bin; voters and verifiers
 #      use the key at least 3 of them agree on;
@@ -17,6 +19,7 @@
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
 tau=${1:-16}
+ncand=${3:-8}
 dir=$(mkdir -p "${2:-$root/build/election}" && cd "${2:-$root/build/election}" && pwd)
 rm -f "$dir"/*.bin "$dir"/election-id.txt
 # the election's identifier, fixed before voting (a deployment would publish
@@ -39,7 +42,7 @@ echo "== key generation (trustees)"
 trustees 4 0 "${KARUTA_PORT:-14000}" keygen "$dir"
 t1=$(now)
 echo "== voting and mixing (tau = $tau)"
-"$root/build/e2e" cast "$dir" "$tau" "$eid"
+"$root/build/e2e" cast "$dir" "$tau" "$eid" "$ncand"
 t2=$(now)
 echo "== verification of the board"
 "$root/build/e2e" verify "$dir" "$tau" "$eid"
@@ -56,7 +59,7 @@ rc=0
 for p in 0 1 2 3; do
     [ $p = $stop ] && continue
     printf "trustee %d: " $p
-    "$root/build/e2e" check "$dir" tally-P$p.bin dproofs-P$p.bin || rc=1
+    "$root/build/e2e" check "$dir" tally-P$p.bin dproofs-P$p.bin "$ncand" || rc=1
 done
 awk -v a=$t0 -v b=$t1 -v c=$t2 -v v=$t2v -v d=$t3 -v n=$tau 'BEGIN {
     printf "wall clock: key generation %.1f s, voting and mixing %.1f s, verification of the board %.1f s, decryption %.1f s (%.1f s per ballot)\n", b - a, c - b, v - c, d - v, (d - v) / n }'
