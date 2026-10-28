@@ -16,7 +16,7 @@ kA = [[read_poly() for kk in range(KY)] for i in range(ROWS)]
 c1s = [[read_poly() for j in range(K)] for b in range(WD)]
 
 y, r = sample_yr()
-sint.write_to_file([a.get_vector() for a in y + r], 4 * N + nct * N)
+sint.write_to_file([a.get_vector() for a in y + r], 2 * K * N + nct * N)
 t = commit_y(y, r, pkA, c1s, ka, kA)
 for i in range(T):
     print_ln('T %s %s', bb * PB + i, t[i].get_vector())

@@ -1,7 +1,8 @@
 /**
  * @file
  *
- * Parameters of the mix-net, as fixed in Section 7 and Table 1 of the paper.
+ * Parameters of the mix-net, as fixed in Section 7.1, Appendix E and Table 2
+ * of the paper (draft of 2026-10-28).
  */
 
 #ifndef PARAMS_H
@@ -17,26 +18,28 @@
 #define flint_rand_set_seed 	flint_randseed
 #endif
 
-/* The modulus q = 2^41 - 859: the largest prime q = 5 mod 8 below 2^41 whose
- * q - 1 has an even divisor GAMMA in the window LNP compression needs
- * (Section 7, Step 4, of the 2026-10-26 draft). Being
+/* The modulus q = 2^41 - 1035, prime and 5 mod 8, with an even divisor GAMMA
+ * of q - 1 in the window LNP compression needs: 41 bits for the extraction
+ * condition (9) of the decryption proof at W_D = 32 (Appendix E). Being
  * 5 mod 8, X^N + 1 splits into exactly two irreducible factors X^(N/2) -+ r
  * with r^2 = -1, so R_q is a product of two fields and there is no NTT
  * modulo q. */
-#define RING_Q 		2199023254693ULL
+#define RING_Q 		2199023254517ULL
 /* Bits of q, the width of a uniform coefficient. */
 #define Q_BITS 	41
-/* Degree of R_q. */
+/* Degree of R_q: the smallest power of two whose challenge set C_D reaches
+ * 2^143 (Appendix C). */
 #ifndef RING_N
-#define RING_N 		1024
+#define RING_N 		256
 #endif
 /* Degree of each CRT factor. */
 #define HALF 	(RING_N / 2)
-/* The divisor of q - 1 used by the LNP proof compression (Table 1). */
-#define GAMMA 	1781454
+/* The divisor of q - 1 used by the LNP proof compression (Table 2). */
+#define GAMMA 	886556
 
-/* BGV: module rank k, plaintext modulus p, CBD_1 secrets and noise. */
-#define BGV_K 		2
+/* BGV: module rank k, plaintext modulus p, CBD_1 secrets and noise. k N =
+ * 2048 keeps MLWE_(8,9) at 2^131.5 (Table 2). */
+#define BGV_K 		8
 #define BGV_P 		3
 #define B_KEY 	1
 #define B_ERR 	1

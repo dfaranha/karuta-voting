@@ -5,7 +5,7 @@
 #
 #   per ciphertext: [x_q] = c2 - <[s], c1>; Pi*_ModConv with conversion pairs
 #   r' = 3u + d (u from 40 bits, accepted iff r' < q);
-#   per batch of W_D = 16 ciphertexts: Pi_TShort with uniform masks y from
+#   per batch of W_D = 32 ciphertexts: Pi_TShort with uniform masks y from
 #   bits, ternary r, Y = M y, t = Com(Y; r) opened, z = y + c w, and
 #   CheckBound by bit-shared masks: x = z + S opened as c' = x + mask, and
 #   x in [lo, hi) iff mask in (c' - hi, c' - lo] mod q, two 41-bit
@@ -18,13 +18,13 @@
 # hash (baseline-io checks the proof against the printed t and c). The
 # number of ciphertexts must be a multiple of W_D.
 #
-# Compile: compile.py -P 2199023254693 karuta_decrypt <max ciphertexts>
+# Compile: compile.py -P 2199023254517 karuta_decrypt <max ciphertexts>
 # Inputs (baseline-io prepare): Programs/Public-Input/karuta_decrypt and
 # Player-Data/Input-P0-0 (the secret key, from party 0).
 
 exec(open('Programs/Source/karuta_common.py').read())
 
-MAXCT = int(program.args[1]) if len(program.args) > 1 else 16
+MAXCT = int(program.args[1]) if len(program.args) > 1 else 32
 
 # header and public data
 nct = regint(public_input())
@@ -80,7 +80,7 @@ def _(bb):
         E.append(Eb)
 
     # witness w = (s, eps, E^(0..WD-1))
-    w = [sk_s[0], sk_s[1], sk_e[0], sk_e[1]] + E
+    w = sk_s + sk_e + E
 
     @do_while
     def _():

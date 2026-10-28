@@ -465,7 +465,7 @@ static void lt_q_base3(MPC& mpc, const std::vector<Digit>& dg, size_t n,
 
 /* `count` conversion pairs ([r_q], [d_0]) as in Appendix E: r' =
  * sum_(j < np) 3^j d_j from np = ceil(log_3 q) shared base-3 digits (26 for
- * q = 2^41 - 859), kept iff r' < q (acceptance q / 3^np = 0.865), decided by
+ * q = 2^41 - 1035), kept iff r' < q (acceptance q / 3^np = 0.865), decided by
  * the comparison above. Then r_q = r' - floor(q/2) is uniform on the centred
  * representatives, and r_q mod p is (d_0 - floor(q/2)) mod p, so only [d_0]
  * is kept besides [r_q]. */
@@ -624,7 +624,7 @@ static void mask_reject(MPC& mpc, const Masks& cand, size_t B,
 }
 
 /* `count` masks, each kept only if r < q (rejected with probability
- * 859 / 2^41). */
+ * 1035 / 2^41). */
 static void gen_masks(MPC& mpc, size_t count,
 		Masks& m) {
 	m.bits.assign(QBITS, {});
@@ -717,7 +717,8 @@ static bool check_bound_core(MPC& mpc, bool deferred, int& result,
 	 * [0, a), which is rejected either way, and x mod M = (c - r') mod M for
 	 * r' = r mod M. Then x is rejected iff r' lies in the cyclic interval
 	 * (A, B] = (c - a, c] mod M: [A < r'] - [B < r'], plus 1 if it wraps.
-	 * These are log2(b)-bit comparisons (19 bits in the key block) whose two
+	 * These are log2(b)-bit comparisons (22 bits in the key block, 37 in the
+	 * quotient block) whose two
 	 * bounds differ only by a, so their upper tree nodes coincide.
 	 * full: (c, A(b), A(a)) on all bits. */
 	std::vector<uint64_t> fb, fa;

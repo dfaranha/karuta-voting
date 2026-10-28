@@ -15,8 +15,8 @@ bc = regint(public_input())
 ch = read_poly()
 
 _, key = sint.read_from_file(0, 2 * K, size=N)
-_, ek = sint.read_from_file(4 * N + bb * WD * N, WD, size=N)
-_, yr = sint.read_from_file(4 * N + nct * N, 2 * K + WD + M0, size=N)
+_, ek = sint.read_from_file(2 * K * N + bb * WD * N, WD, size=N)
+_, yr = sint.read_from_file(2 * K * N + nct * N, 2 * K + WD + M0, size=N)
 w = [sint.Array(N) for i in range(2 * K + WD)]
 for i in range(2 * K):
     w[i].assign(key[i])

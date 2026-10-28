@@ -6,7 +6,7 @@
  *   c = Enc(pk, m+ - m-; e),  ||e|| <= B_e,  m+, m- binary,  <m+, m-> = 0,
  *
  * so the plaintext m = m+ - m- is ternary exactly. The witness sits in the
- * Ajtai part only; parameters are params/ballot.sage.
+ * Ajtai part only; parameters are params/ballot-n256.sage.
  */
 
 #ifndef BALLOT_H

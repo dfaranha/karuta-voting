@@ -5,27 +5,27 @@
 from Compiler.types import sint, cint, regint, Array, MemValue
 from Compiler.library import for_range, do_while, if_, if_e, else_, print_ln, public_input, runtime_error_if
 
-N = 1024
-K = 2
+N = 256
+K = 8
 P = 3
-Q = 2199023254693           # 2^41 - 859 (the 2026-10-26 draft)
+Q = 2199023254517           # 2^41 - 1035 (the 2026-10-28 draft)
 QB = 41
 UB = 40                     # bits of u in the pairs r' = 3 u + d
 HALF = Q // 2
-M3 = Q // 3                 # q = 3 m + 1
-LGK, LGC = 20, 37           # B'_K = 2^20, B'_C = 2^37
-OMEGA = 20
-M0 = 23
-WD = 16                     # ciphertexts per Pi_TShort proof (W_D)
+M3 = Q // 3                 # q = 3 m + Q % 3
+LGK, LGC = 21, 36           # B'_K = 2^21, B'_C = 2^36
+OMEGA = 37
+M0 = 51
+WD = 32                     # ciphertexts per Pi_TShort proof (W_D)
 ROWS = K + WD               # message rows n_Y of the commitment to Y
-BIND = 2                    # binding rows: A1 = [I_2 a], A2 = [0 I_(n_Y) A2']
+BIND = 3                    # binding rows: A1 = [I_rho a], A2 = [0 I_(n_Y) A2']
 T = BIND + ROWS             # elements of t
 KA = M0 - BIND              # columns of a
 KY = M0 - BIND - ROWS       # columns of A2' (kappa_Y)
 INV3 = pow(3, Q - 2, Q)
 NW = (2 * K + WD) * N         # coefficients of z = (s, eps, E^(0..WD-1))
 NK = 2 * K * N                # the key block
-PB = 32                       # proof line index stride per batch: T, Z, R b * PB + i (PB in baseline_io.c too)
+PB = 64                       # proof line index stride per batch, above T, 2K + WD and M0: T, Z, R b * PB + i (PB in baseline_io.c too)
 
 def read_poly():
     a = cint.Array(N)
@@ -80,8 +80,10 @@ def gen_pairs(rq, d0):
         u = [sint.get_random_bit(size=C) for j in range(UB)]
         i0 = 1 - b1 - b2
         g, e = tree_compare(lambda j: (M3 >> j) & 1, u, UB, C)
-        # [u < m] + [u = m][d = 0] = 1 - [m < u] - [m = u] + [u = m][d = 0]
-        acc = (1 - g - e + e * i0).reveal()
+        # r' < q iff [u < m] + [u = m][d < q mod 3]
+        #          = 1 - [m < u] - [m = u] + [u = m][d < q mod 3]
+        dlow = i0 if Q % 3 == 1 else 1 - b2     # [d = 0] or [d < 2]
+        acc = (1 - g - e + e * dlow).reveal()
         uval = sum(u[j] * (1 << j) for j in range(UB))
         rv = sint.Array(C)
         rv.assign(3 * uval + b1 + 2 * b2 - HALF)

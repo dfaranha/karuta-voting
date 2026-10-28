@@ -134,7 +134,7 @@ static void *work(void *arg) {
 		BENCH_SMALL("ballot_prove", ballot_prove(pf, ctx, &c, &pk, m, &e));
 		BENCH_SMALL("ballot_verify", ballot_verify(pf, ctx, &c, &pk));
 		printf("\nSIZE: ballot proof %.2f KB (LaZer's estimate), ciphertext %.2f KB\n",
-				ballot_proof_size() / 1e3, 3.0 * RING_N * Q_BITS / 8 / 1e3);
+				ballot_proof_size() / 1e3, (BGV_K + 1.0) * RING_N * Q_BITS / 8 / 1e3);
 	}
 
   end:

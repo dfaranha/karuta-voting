@@ -70,13 +70,13 @@ $(LAZER_LIB): $(wildcard $(LAZER_DIR)/src/*.c $(LAZER_DIR)/src/*.h) $(LAZER_DIR)
 $(BUILD)/test_core: $(SRC)/test_core.c $(CORE) $(SUPPORT) $(HEADERS) | $(BUILD)
 	$(CC) $(CFLAGS) $(SRC)/test_core.c $(CORE) $(SUPPORT) -o $@ $(LIBS)
 
-$(BUILD)/test_shuffle: $(SRC)/test_shuffle.c $(SRC)/shuffle.c $(SRC)/io.c $(CORE) $(SUPPORT) $(HEADERS) params/shuffle-w8.h $(LAZER_LIB) | $(BUILD)
+$(BUILD)/test_shuffle: $(SRC)/test_shuffle.c $(SRC)/shuffle.c $(SRC)/io.c $(CORE) $(SUPPORT) $(HEADERS) params/shuffle-n256-w2.h $(LAZER_LIB) | $(BUILD)
 	$(CC) $(CFLAGS) -I$(LAZER_DIR) $(SRC)/test_shuffle.c $(SRC)/shuffle.c $(SRC)/io.c $(CORE) $(SUPPORT) -o $@ $(LAZER_LIBS) $(LIBS)
 
-$(BUILD)/test_ballot: $(SRC)/test_ballot.c $(SRC)/ballot.c $(SRC)/shuffle.c $(SRC)/io.c $(CORE) $(SUPPORT) $(HEADERS) params/ballot41.h params/shuffle-w8.h $(LAZER_LIB) | $(BUILD)
+$(BUILD)/test_ballot: $(SRC)/test_ballot.c $(SRC)/ballot.c $(SRC)/shuffle.c $(SRC)/io.c $(CORE) $(SUPPORT) $(HEADERS) params/ballot-n256.h params/shuffle-n256-w2.h $(LAZER_LIB) | $(BUILD)
 	$(CC) $(CFLAGS) -I$(LAZER_DIR) $(SRC)/test_ballot.c $(SRC)/ballot.c $(SRC)/shuffle.c $(SRC)/io.c $(CORE) $(SUPPORT) -o $@ $(LAZER_LIBS) $(LIBS)
 
-$(BUILD)/e2e: $(SRC)/e2e.c $(SRC)/io.c $(SRC)/ballot.c $(SRC)/shuffle.c $(SRC)/tshort.c $(CORE) $(SUPPORT) $(HEADERS) params/ballot41.h params/shuffle-w8.h $(LAZER_LIB) | $(BUILD)
+$(BUILD)/e2e: $(SRC)/e2e.c $(SRC)/io.c $(SRC)/ballot.c $(SRC)/shuffle.c $(SRC)/tshort.c $(CORE) $(SUPPORT) $(HEADERS) params/ballot-n256.h params/shuffle-n256-w2.h $(LAZER_LIB) | $(BUILD)
 	$(CC) $(CFLAGS) -I$(LAZER_DIR) $(SRC)/e2e.c $(SRC)/io.c $(SRC)/ballot.c $(SRC)/shuffle.c $(SRC)/tshort.c $(CORE) $(SUPPORT) -o $@ $(LAZER_LIBS) $(LIBS)
 
 # the MP-SPDZ baseline's input/output tool (baseline/)
@@ -123,7 +123,7 @@ baseline-fs: $(BUILD)/baseline-io
 	scripts/baseline-fs.sh
 
 # both MP-SPDZ baselines against the trustees (robust and abort backends) on a
-# fresh tau = 16 election: plaintexts, tallies and proofs
+# fresh tau = 32 election: plaintexts, tallies and proofs
 validate: all $(BUILD)/baseline-io
 	$(MAKE) -C $(SPDZ_DIR) malicious-shamir-party.x
 	scripts/validate.sh

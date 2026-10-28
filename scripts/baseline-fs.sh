@@ -3,7 +3,7 @@
 # scripts/e2e.sh: baseline-fs.sh [dir = build/election] [port = 15200].
 # Unlike baseline.sh's single program (challenge from opened randomness), each
 # proof is split at the hash: karuta_fs_decrypt (all plaintexts, keeping the
-# key and the quotients in MP-SPDZ's persistence), then per batch of W_D = 16
+# key and the quotients in MP-SPDZ's persistence), then per batch of W_D = 32
 # ciphertexts and attempt karuta_fs_commit (t opened), baseline-io fs-challenge
 # (c = H(pk, ciphertexts, plaintexts, t)) and karuta_fs_respond (CheckBound; z and r opened on
 # acceptance). The proofs are then verified in full with tshort_verify.
@@ -21,7 +21,7 @@ cd "$work"
 [ -e Player-Data/P3.pem ] || bash "$spdz/Scripts/setup-ssl.sh" 4 Player-Data > ssl.log 2>&1
 cp "$root"/baseline/*.mpc "$root/baseline/karuta_common.py" Programs/Source/
 for prog in karuta_fs_decrypt karuta_fs_commit karuta_fs_respond; do
-    python3 "$spdz/compile.py" -P 2199023254693 $prog > compile-$prog.log 2>&1
+    python3 "$spdz/compile.py" -P 2199023254517 $prog > compile-$prog.log 2>&1
 done
 rm -rf Persistence proofs.txt
 : > runs.txt

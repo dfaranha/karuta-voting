@@ -71,7 +71,7 @@
 class RobustMPC : public MPC {
 	CryptoPlayer& P;
 	const int n, me, t;
-	/* check repetitions, 1/q each. Two, for 2^-82 at q = 2^41 - 859: the
+	/* check repetitions, 1/q each. Two, for 2^-82 at q = 2^41 - 1035: the
 	 * ceil(40 / log2 q) of the paper's suggestion would give one, 2^-41. */
 	const int reps;
 	size_t batch;
@@ -320,12 +320,12 @@ class RobustMPC : public MPC {
 		}
 	}
 
-	/* x^((q - 5) / 8) by an addition chain: 39 squarings and 9 products for
-	 * q = 2^41 - 859, instead of about 76 for square-and-multiply. The
-	 * exponent is 2^38 - 108 = 4 (32 (2^31 - 1) + 5), and x^(2^31 - 1) comes
-	 * from the chain 1, 2, 3, 6, 12, 24, 30, 31. Other q: the generic power. */
+	/* x^((q - 5) / 8) by an addition chain: 37 squarings and 7 products for
+	 * q = 2^41 - 1035, instead of about 73 for square-and-multiply. The
+	 * exponent is 2^38 - 130 = 2 (128 (2^30 - 1) + 2^6 - 1), and x^(2^30 - 1)
+	 * comes from the chain 1, 2, 3, 6, 12, 24, 30. Other q: the generic power. */
 	static Field pow_q5_8(const Field& x) {
-		if (RING_Q != (((uint64_t) 1 << 41) - 859)) return fpow(x, (RING_Q - 5) / 8);
+		if (RING_Q != (((uint64_t) 1 << 41) - 1035)) return fpow(x, (RING_Q - 5) / 8);
 		auto sq = [](Field y, int k) {
 			for (int i = 0; i < k; i++) y = fmul(y, y);
 			return y;
@@ -333,13 +333,11 @@ class RobustMPC : public MPC {
 		const Field t1 = x;
 		const Field t2 = fmul(sq(t1, 1), t1);	/* x^(2^2 - 1) */
 		const Field t3 = fmul(sq(t2, 1), t1);	/* x^(2^3 - 1) */
-		const Field t6 = fmul(sq(t3, 3), t3);
+		const Field t6 = fmul(sq(t3, 3), t3);	/* x^(2^6 - 1) */
 		const Field t12 = fmul(sq(t6, 6), t6);
 		const Field t24 = fmul(sq(t12, 12), t12);
-		const Field t30 = fmul(sq(t24, 6), t6);
-		const Field t31 = fmul(sq(t30, 1), t1);		/* x^(2^31 - 1) */
-		const Field x5 = fmul(sq(t1, 2), t1);		/* x^5 */
-		return sq(fmul(sq(t31, 5), x5), 2);		/* ((x^(2^31-1))^32 x^5)^4 */
+		const Field t30 = fmul(sq(t24, 6), t6);		/* x^(2^30 - 1) */
+		return sq(fmul(sq(t30, 7), t6), 1);		/* ((x^(2^30-1))^128 x^63)^2 */
 	}
 
 	/* x^e */

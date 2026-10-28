@@ -1,7 +1,7 @@
 /**
  * @file
  *
- * The proof of shuffle Pi_Shuffle of Section 5 (Figure 3), with W = 4
+ * The proof of shuffle Pi_Shuffle of Section 5 (Figure 3), with W_S = 2
  * messages per ABDLOP commitment and LNP proof.
  *
  * A mix server re-encrypts and permutes tau BGV ciphertexts and proves the
@@ -10,7 +10,7 @@
  *   c^_i = c_pi(i) + Enc(pk, 0; e_i),  ||e_i|| <= B_e,
  *
  * through the two-challenge Neff product of Lemma 4. Each ciphertext is
- * collapsed to a ring element by a random h in R_q^3; with g(i) the binary
+ * collapsed to a ring element by a random h in R_q^(k+1); with g(i) the binary
  * polynomial of the bits of i and g~_i = g(pi(i)),
  *
  *   M_i  = <h, c_i> + g(i) rho1 - rho2,
@@ -40,7 +40,7 @@
 
 /* Messages per commitment and proof. */
 #ifndef SHUFFLE_W
-#define SHUFFLE_W 	8
+#define SHUFFLE_W 	2
 #endif
 
 /* Opaque: the LaZer commitments and proofs of a shuffle. */

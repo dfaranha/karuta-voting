@@ -4,6 +4,7 @@
  * Tests and benchmarks for the ring and BGV modules.
  */
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <flint/nmod.h>
@@ -181,9 +182,10 @@ static void test_ring(flint_rand_t rand) {
 		for (int i = 0; i < RING_N; i++) {
 			counts[ring_centre(nmod_poly_get_coeff_ui(a, i)) + 1]++;
 		}
-		/* 1/4, 1/2, 1/4 of 1024, within a generous 6 sigma (sigma <= 16) */
-		TEST_ASSERT(counts[1] > 512 - 96 && counts[1] < 512 + 96, end);
-		TEST_ASSERT(counts[0] > 256 - 96 && counts[2] > 256 - 96, end);
+		/* 1/4, 1/2, 1/4 of N, within a generous 6 sigma (sigma <= sqrt(N) / 2) */
+		const long sig6 = 3 * (long) sqrt((double) RING_N);
+		TEST_ASSERT(counts[1] > RING_N / 2 - sig6 && counts[1] < RING_N / 2 + sig6, end);
+		TEST_ASSERT(counts[0] > RING_N / 4 - sig6 && counts[2] > RING_N / 4 - sig6, end);
 	} TEST_END;
 
   end:
@@ -220,11 +222,11 @@ static void test_bgv(void) {
 	bgv_keygen(&pk, &sk, seed);
 	bgv_bounds(&bounds, XI1);
 
-	TEST_ONCE("the noise bounds of (4) are as in Section 7") {
-		/* B_E = 22,901 at xi_1 = 4. The paper gives B_Dec = 68,735, but
-		 * p B_E + floor(p/2) = 68,704 with that B_E. */
-		TEST_ASSERT(bounds.bE == 22901, end);
-		TEST_ASSERT(bounds.bdec == 68704, end);
+	TEST_ONCE("the noise bounds of (4) are as in Appendix E") {
+		/* B_E = 21,113 ~ 2^14.37 and B_Dec = 63,340 ~ 2^15.95 at xi_1 = 4
+		 * (Appendix E). */
+		TEST_ASSERT(bounds.bE == 21113, end);
+		TEST_ASSERT(bounds.bdec == 63340, end);
 		TEST_ASSERT(bounds.bdec <= RING_Q / 2, end);
 	} TEST_END;
 

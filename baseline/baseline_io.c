@@ -47,7 +47,8 @@
 #include "bgv.h"
 #include "tshort.h"
 
-#define PB 	32	/* proof line index stride per batch; PB in karuta_common.py too */
+#define PB 	64	/* proof line index stride per batch; PB in karuta_common.py too */
+_Static_assert(PB >= TS_T && PB >= TS_LK + TS_WD && PB >= TS_M0, "PB below a proof part");
 #include "io.h"
 
 static void put_poly(FILE *f, const nmod_poly_t a) {

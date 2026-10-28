@@ -53,29 +53,29 @@ static void to_comps(polyvec_t vec, unsigned off, const nmod_poly_t a) {
 	}
 }
 
-/* Hash the coefficients of a FLINT element, 5 bytes each (q < 2^40). */
+/* Hash the coefficients of a FLINT element, 6 bytes each (q < 2^41). */
 static void hash_nmod(SHA256Context *sha, const nmod_poly_t a) {
-	uint8_t buf[5 * RING_N];
+	uint8_t buf[6 * RING_N];
 
 	for (slong i = 0; i < RING_N; i++) {
 		uint64_t x = (i < a->length) ? a->coeffs[i] : 0;
-		for (int b = 0; b < 5; b++) {
-			buf[5 * i + b] = (uint8_t) (x >> (8 * b));
+		for (int b = 0; b < 6; b++) {
+			buf[6 * i + b] = (uint8_t) (x >> (8 * b));
 		}
 	}
 	SHA256Input(sha, buf, sizeof(buf));
 }
 
 /* Hash n proof-ring elements given by their coefficients (n DEG-vectors),
- * centred, 5 bytes each. */
+ * reduced into [0, q), 6 bytes each. */
 static void hash_coeffs(SHA256Context *sha, const int64_t *c, unsigned n) {
-	uint8_t buf[5 * DEG];
+	uint8_t buf[6 * DEG];
 
 	for (unsigned e = 0; e < n; e++, c += DEG) {
 		for (int j = 0; j < DEG; j++) {
 			uint64_t x = ring_from_signed(c[j]);
-			for (int b = 0; b < 5; b++) {
-				buf[5 * j + b] = (uint8_t) (x >> (8 * b));
+			for (int b = 0; b < 6; b++) {
+				buf[6 * j + b] = (uint8_t) (x >> (8 * b));
 			}
 		}
 		SHA256Input(sha, buf, sizeof(buf));

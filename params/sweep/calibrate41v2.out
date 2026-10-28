@@ -1,0 +1,9 @@
+BGV MLWE(8,9) CBD1 over R_q: 131.5  paper 131.5
+ABDLOP hiding MLWE(16,14): 133.5  paper 133.5
+ABDLOP hiding MLWE(16,20) (LaZer's header, LNP simulatability): 133.5
+ABDLOP binding MSIS(10,110,2^33.34): 131.1  paper 131.1
+ABDLOP binding MSIS(10,108,2^33.340901) (LaZer's header): 131.1
+Ballot binding MSIS(10,70,2^33.062017) (LaZer's header): 134.0
+Ballot binding MSIS(10,71,2^33.062017) (with the slack): 134.0
+Ballot hiding MLWE(16,16) (LaZer's header): 133.5
+Com(Y) hiding MLWE(8,43) CBD1 over R_q: 131.5  paper 131.5

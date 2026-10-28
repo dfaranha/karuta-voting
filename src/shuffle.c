@@ -11,10 +11,10 @@
  * commitments with an initial hash that binds the whole shuffle transcript.
  *
  * Statements over R_q (degree N) are mapped into the proof ring R_q' (degree
- * d = 128) through X = Y^(1/8): an element a is (a_0, ..., a_7) with
- * a = sum_k X^k a_k(X^8), LaZer's poly_toisoring convention, and a product by
- * a public c is an 8x8 matrix over R_q' with entries c_(t-j), times Y when
- * the index wraps.
+ * d = 128) through X = Y^(1/KISO), KISO = N/d = 2: an element a is (a_0, a_1)
+ * with a = sum_k X^k a_k(X^2), LaZer's poly_toisoring convention, and a
+ * product by a public c is a KISO x KISO matrix over R_q' with entries
+ * c_(t-j), times Y when the index wraps.
  */
 
 #include <string.h>
@@ -23,14 +23,14 @@
 #include <flint/nmod.h>
 
 #include "lazer.h"
-/* The generated parameters: params/shuffle-w8.sage, Table 1 of the paper (W_S
- * = 8, q = 2^41 - 859). They need the LaZer submodule's fixes
+/* The generated parameters: params/shuffle-n256-w2.sage, Table 2 of the paper
+ * (N = 256, W_S = 2, q = 2^41 - 1035). They need the LaZer submodule's fixes
  * (third_party/PATCHES-lazer.md) for proofs without an approximate
  * infinity-norm part. Another set can be selected with
  * -DSHUFFLE_PARAMS_H=... -DPARAMS=... -DDEG=... -DSHUFFLE_W=...; the other
- * files in params/ were generated for earlier drafts' moduli. */
+ * files in params/ were generated for earlier drafts' rings and moduli. */
 #ifndef SHUFFLE_PARAMS_H
-#include "../params/shuffle-w8.h"
+#include "../params/shuffle-n256-w2.h"
 #else
 #include SHUFFLE_PARAMS_H
 #endif
@@ -47,17 +47,17 @@
 /*============================================================================*/
 
 #ifndef PARAMS
-#define PARAMS 	shuffle_w8_params
+#define PARAMS 	shuffle_n256_w2_params
 #endif
 /* Degree of the proof ring and the number of its elements per element of R_q. */
 /* Number of linear equations per proof; SHUFFLE_NEQ=0 drops them (debug). */
 #ifndef SHUFFLE_NEQ
 #define SHUFFLE_NEQ 	(KISO * SHUFFLE_W)
 #endif
-/* Proof-ring elements per message in s1: g~_i (KISO) and e_i (5 KISO). */
-#define S1_MSG 	(6 * KISO)
 /* R_q elements of the encryption randomness e = (u, e1, e2). */
 #define NRAND 	(2 * BGV_K + 1)
+/* Proof-ring elements per message in s1: g~_i (KISO) and e_i (NRAND KISO). */
+#define S1_MSG 	((1 + NRAND) * KISO)
 
 /* Stage timings (cycles), with -DSHUFFLE_TIMING; see shuffle_timing_print. */
 #ifdef SHUFFLE_TIMING
@@ -238,7 +238,7 @@ static void collapse_coeffs(nmod_poly_t gam[NRAND], nmod_poly_t h[BGV_K + 1],
 	nmod_poly_scalar_mul_nmod(gam[2 * BGV_K], h[BGV_K], BGV_P);
 }
 
-/* <h, c> for a ciphertext c in R_q^3. */
+/* <h, c> for a ciphertext c in R_q^(K+1). */
 static void collapse(nmod_poly_t out, nmod_poly_t h[BGV_K + 1],
 		const bgv_ct_t *c) {
 	ring_mul(out, h[BGV_K], c->c2);
@@ -386,15 +386,16 @@ static void stmt_clear(batch_stmt_t *st) {
  *   D_i + sum_k v_(i-1) gamma_k e_(i,k) - v_(i-1) rho1 g~_i
  *       - [v_(i-1) (<h, c^_i> - rho2) + v_i M_i] = 0,
  * as KISO equations over R_q' each. Witness slots (proof-ring elements):
- * s1 slot w S1_MSG for g~, + KISO + 8k for e_k; m slot w KISO for D. */
+ * s1 slot w S1_MSG for g~, + KISO + KISO k for e_k; m slot w KISO for D. */
 static void stmt_build(batch_stmt_t *st, int b, nmod_poly_t *v, nmod_poly_t *M,
 		nmod_poly_t gam[NRAND], const nmod_poly_t rho1, const nmod_poly_t rho2,
 		nmod_poly_t h[BGV_K + 1], const bgv_ct_t *out) {
 	const abdlop_params_struct *tbox = PARAMS->tbox;
 	const unsigned m1 = tbox->m1 - PARAMS->Z;
 	const unsigned Z = PARAMS->Z;
-	/* Dense coefficient slots per equation: g~ (KISO), e (5 KISO), D (KISO). */
-	const int nslots = 7 * KISO;
+	/* Dense coefficient slots per equation: g~ (KISO), e (NRAND KISO), D
+	 * (KISO). */
+	const int nslots = S1_MSG + KISO;
 	int64_t (*acc)[DEG] = calloc((size_t) KISO * nslots, sizeof(*acc));
 	nmod_poly_t a, rhs, t;
 	int64_t comp[DEG];
@@ -418,7 +419,7 @@ static void stmt_build(batch_stmt_t *st, int b, nmod_poly_t *v, nmod_poly_t *M,
 		}
 		/* D_i: 1 */
 		nmod_poly_one(a);
-		add_block(&dn, 6 * KISO, a);
+		add_block(&dn, S1_MSG, a);
 		/* rhs = v_(i-1) (<h, c^_i> - rho2) + v_i M_i */
 		collapse(t, h, &out[i - 1]);
 		nmod_poly_sub(t, t, rho2);
@@ -432,11 +433,11 @@ static void stmt_build(batch_stmt_t *st, int b, nmod_poly_t *v, nmod_poly_t *M,
 			spolyvec_set_empty(r1);
 			for (int s = 0; s < nslots; s++) {
 				unsigned pos;
-				if (s < 6 * KISO) {
+				if (s < S1_MSG) {
 					pos = 2 * (w * S1_MSG + s);
 				} else {
 					/* m positions follow s1 and its Z slack elements */
-					pos = 2 * (m1 + w * KISO + (s - 6 * KISO)) + 2 * Z;
+					pos = 2 * (m1 + w * KISO + (s - S1_MSG)) + 2 * Z;
 				}
 				poly_set_coeffvec_i64(spolyvec_insert_elem(r1, pos),
 						acc[tt * nslots + s]);

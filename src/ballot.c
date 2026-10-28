@@ -4,7 +4,7 @@
  * The ballot well-formedness proof Pi_Ballot, on LaZer's LNP toolbox.
  *
  * Witness, in the Ajtai part only, as proof-ring elements: s1 = (m+ (KISO),
- * m- (KISO), u_1, u_2, e1_1, e1_2, e2 (KISO each)), then LaZer's slack
+ * m- (KISO), u_1 .. u_K, e1_1 .. e1_K, e2 (KISO each)), then LaZer's slack
  * polynomial for the norm bound. Statement:
  *
  *   c1_j = sum_i A[i][j] u_i + p e1_j   (j < K)    linear, KISO eqs each
@@ -27,19 +27,19 @@
 #include <flint/nmod.h>
 
 #include "lazer.h"
-#include "../params/ballot41.h"
+#include "../params/ballot-n256.h"
 
 #include "ballot.h"
 #include "lnp_iso.h"
 #include "randombytes.h"
 #include "io.h"
 
-#define PARAMS 	ballot41_params
+#define PARAMS 	ballot_n256_params
 /* s1 slots, in proof-ring elements */
 #define S_MP 	0
 #define S_MM 	KISO
 #define S_E 	(2 * KISO)
-#define S_LEN 	(7 * KISO)
+#define S_LEN 	(S_E + (2 * BGV_K + 1) * KISO)
 #define NEQ 	((BGV_K + 1) * KISO)
 
 struct ballot_proof_s {
@@ -274,11 +274,11 @@ int ballot_prove_raw(ballot_proof_t *pf, const uint8_t ctx[BALLOT_CTX_BYTES],
 	polyvec_set_zero(mm);
 	to_comps(s1, S_MP, mp);
 	to_comps(s1, S_MM, mn);
-	to_comps(s1, S_E, e->u[0]);
-	to_comps(s1, S_E + KISO, e->u[1]);
-	to_comps(s1, S_E + 2 * KISO, e->e1[0]);
-	to_comps(s1, S_E + 3 * KISO, e->e1[1]);
-	to_comps(s1, S_E + 4 * KISO, e->e2);
+	for (int i = 0; i < BGV_K; i++) {
+		to_comps(s1, S_E + KISO * i, e->u[i]);
+		to_comps(s1, S_E + KISO * (BGV_K + i), e->e1[i]);
+	}
+	to_comps(s1, S_E + KISO * 2 * BGV_K, e->e2);
 	/* slack: binary expansion of B_e^2 - ||e||^2, which must be >= 0 */
 	polyvec_get_subvec(ev, s1, S_E, PARAMS->n[0], 1);
 	polyvec_l2sqr(l2sqr, ev);

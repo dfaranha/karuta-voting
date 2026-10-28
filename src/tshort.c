@@ -13,7 +13,10 @@
 #include "fastrandombytes.h"
 #include "io.h"
 
-/* Commitment key: A1 = [I_2 a] (2 x m0), A2 = [0 I_(n_Y) A2'] (n_Y x m0). */
+/* Bits of a challenge position 1 <= i < N/2. */
+#define CHAL_POS_BITS 	(__builtin_ctz(RING_N / 2))
+
+/* Commitment key: A1 = [I_rho a] (rho x m0), A2 = [0 I_(n_Y) A2'] (n_Y x m0). */
 static nmod_poly_t key_a[TS_BIND][TS_KA];
 static nmod_poly_t key_A2p[TS_ROWS][TS_KY];
 
@@ -91,8 +94,8 @@ void tshort_apply_M(nmod_poly_t Y[TS_ROWS], const bgv_pk_t *pk,
 	}
 }
 
-/* t_j = r_j + sum_k a[j][k] r_(2+k) (j < 2); t_(2+i) = r_(2+i) + sum_k
- * A2'[i][k] r_(2+n_Y+k) + Y_i. */
+/* t_j = r_j + sum_k a[j][k] r_(rho+k) (j < rho); t_(rho+i) = r_(rho+i) +
+ * sum_k A2'[i][k] r_(rho+n_Y+k) + Y_i. */
 void tshort_commit(nmod_poly_t t[TS_T], nmod_poly_t Y[TS_ROWS],
 		nmod_poly_t r[TS_M0]) {
 	for (int j = 0; j < TS_BIND; j++) {
@@ -109,13 +112,14 @@ void tshort_commit(nmod_poly_t t[TS_T], nmod_poly_t Y[TS_ROWS],
 	}
 }
 
+/* Coefficients in [0, q), q < 2^41, at 6 bytes each. */
 static void hash_poly(SHA256Context *sha, const nmod_poly_t a) {
-	uint8_t buf[5 * RING_N];
+	uint8_t buf[6 * RING_N];
 
 	for (slong i = 0; i < RING_N; i++) {
 		uint64_t x = (i < a->length) ? a->coeffs[i] : 0;
-		for (int b = 0; b < 5; b++) {
-			buf[5 * i + b] = (uint8_t) (x >> (8 * b));
+		for (int b = 0; b < 6; b++) {
+			buf[6 * i + b] = (uint8_t) (x >> (8 * b));
 		}
 	}
 	SHA256Input(sha, buf, sizeof(buf));
@@ -157,7 +161,8 @@ void tshort_challenge(nmod_poly_t c, const bgv_pk_t *pk, const bgv_ct_t *cts,
 	for (int n = 0; n < TS_OMEGA;) {
 		uint16_t v;
 		prg_bytes(&prg, (unsigned char *) &v, sizeof(v));
-		/* position 1 <= i < N/2 by rejection on 9 bits, sign from bit 15 */
+		/* position 1 <= i < N/2 by rejection on log2(N/2) bits, sign from
+		 * bit 15 */
 		int i = v & (RING_N / 2 - 1);
 		if (i == 0 || used[i]) {
 			continue;
@@ -341,6 +346,6 @@ size_t tshort_proof_bytes(int nb) {
 	size_t bits = (size_t) TS_LK * RING_N * (TS_LOG_BK + 1)
 			+ (size_t) nb * RING_N * (TS_LOG_BC + 1)
 			+ (size_t) TS_M0 * RING_N * 2
-			+ (size_t) TS_OMEGA * (9 + 1);
+			+ (size_t) TS_OMEGA * (CHAL_POS_BITS + 1);
 	return (bits + 7) / 8;
 }

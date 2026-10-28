@@ -6,16 +6,16 @@
  * ciphertexts c^(i) with published plaintexts x_p^(i), that M w = nu for a
  * short w, where
  *
- *   M = [ A    p I_2  0      ]      w = (s, eps, E),   nu = (b, c2 - x_p)
+ *   M = [ A    p I_k  0      ]      w = (s, eps, E),   nu = (b, c2 - x_p)
  *       [ C1^T 0      p I_nb ]
  *
  * with C1 = (c1^(i))_i, E = (E^(i))_i, c2 - x_p = (c2^(i) - x_p^(i))_i. The
- * key block w_K = (s, eps) (ell_K = 4) is shared by the batch, and the
+ * key block w_K = (s, eps) (ell_K = 2k = 16) is shared by the batch, and the
  * quotient block w_C = E has one element per ciphertext (ell_C = nb). The
- * first message Y = M y is committed as t = Com(Y; r) with a BDLOP key of 1
- * binding row and n_Y = 2 + W_D message rows and ternary randomness r in
- * R_q^m0; a batch of nb < W_D ciphertexts leaves its last W_D - nb rows at
- * 0. The challenge is c = H(pk, ciphertexts, plaintexts, t) in C_D; the proof
+ * first message Y = M y is committed as t = Com(Y; r) with a BDLOP key of
+ * rho = 3 binding rows and n_Y = k + W_D message rows and ternary randomness
+ * r in R_q^m0; a batch of nb < W_D ciphertexts leaves its last W_D - nb rows
+ * at 0. The challenge is c = H(pk, ciphertexts, plaintexts, t) in C_D; the proof
  * is (c, z, r), z = y + c w.
  *
  * Everything here is linear in y, w and r, so the trustees apply the same
@@ -36,17 +36,19 @@
 extern "C" {
 #endif
 
-/* Table 1: W_D, omega, B'_K = 2^20, B'_C = 2^37, m0 = 23, n_Y = 2 + W_D
- * = 18 message rows and 2 binding rows (kappa_Y = m0 - 2 - n_Y = 3). */
-#define TS_WD 		16
-#define TS_OMEGA 	20
-#define TS_LOG_BK 	20
-#define TS_LOG_BC 	37
-#define TS_M0 		23
+/* Table 2: W_D = 32, omega = 37, B'_K = 2^21, B'_C = 2^36, m0 = 51, n_Y =
+ * k + W_D = 40 message rows and rho = 3 binding rows (kappa_Y = m0 - rho -
+ * n_Y = 8). */
+#define TS_WD 		32
+#define TS_OMEGA 	37
+#define TS_LOG_BK 	21
+#define TS_LOG_BC 	36
+#define TS_M0 		51
 #define TS_LK 		(2 * BGV_K)
 #define TS_ROWS 	(BGV_K + TS_WD)
-/* Binding rows: one would not do, since Lemma 14 needs m0 log2 5 < 2 log2 q. */
-#define TS_BIND 	2
+/* Binding rows: two would not do, since Lemma 14 needs m0 log2 5 < rho
+ * log2 q (118.4 < 123 at rho = 3, but 116.1 > 82 at rho = 2 and m0 = 50). */
+#define TS_BIND 	3
 /* Elements of t, columns of a in A1 = [I_2 a], and of A2' in
  * A2 = [0 I_(n_Y) A2'] (kappa_Y). */
 #define TS_T 		(TS_BIND + TS_ROWS)
@@ -61,7 +63,7 @@ uint64_t tshort_bk(void);
 uint64_t tshort_bc(void);
 
 /* The expected number of attempts for a batch of nb ciphertexts,
- * M_rej = (B'_K / B_K)^(ell_K N) (B'_C / B_C)^(nb N): 1.30 for nb = W_D. */
+ * M_rej = (B'_K / B_K)^(ell_K N) (B'_C / B_C)^(nb N): 1.39 for nb = W_D. */
 double tshort_mrej(int nb);
 
 /* The commitment key, from a fixed public seed. */
@@ -73,7 +75,7 @@ void tshort_finish(void);
 void tshort_apply_M(nmod_poly_t Y[TS_ROWS], const bgv_pk_t *pk,
 		const bgv_ct_t *cts, int nb, nmod_poly_t y[TS_LW]);
 
-/* t = Com(Y; r) in R_q^(2 + TS_ROWS), (11). */
+/* t = Com(Y; r) in R_q^(TS_BIND + TS_ROWS), (11). */
 void tshort_commit(nmod_poly_t t[TS_T], nmod_poly_t Y[TS_ROWS],
 		nmod_poly_t r[TS_M0]);
 
