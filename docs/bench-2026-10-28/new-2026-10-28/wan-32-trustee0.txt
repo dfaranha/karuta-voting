@@ -1,0 +1,9 @@
+progress: ciphertext 32/32 done, 2 Pi_TShort attempts for 1 batches so far, 11 s
+trustees: 4, threshold 1, q = 2199023254517, MPC: guaranteed output delivery (robust Shamir, t = 1)
+robust: eliminated {}; 0 openings corrected locally, 0 complaints, 0 shares published, 0 dealers disqualified, 0 failed product checks, 0 bad coin openings, 0 missing broadcasts, 0 peers silent; 138 rounds; consumed 0 triples and 3632360 bits; 0 lean openings reopened; 0 PRSS sets dropped; 3549266 products in fast regions, 0 regions recomputed; sent 90.5 MB (random sharings 0.0, products 0.0, opening squares for bits 45.8, Beaver openings 0.0, other openings 8.2, fast products 36.4); unit costs: 10.251 bytes per square opened (4471032), 10.252 bytes per fast product (3549266); rounds by purpose: random sharings 3, products 0, bits 15, Beaver 0, other 74, fast 46
+conversion pairs: 8448 in 2356.6 ms (9976 proposed, 0.279 ms per pair)
+Pi*_ModConv: 32 ciphertexts, 32 attempts, 53.00 ms online per ciphertext, plaintexts written
+Pi_TShort: 2 attempts for 32 ciphertexts in 1 batches of up to 32 (expected 1.39 per full batch), 72.4 ms per ciphertext (of which comparison masks 0.0 ms), proof 52453 bytes per full batch (1639 per ciphertext), all proofs verify, wrong plaintexts rejected
+decryption with material made 32 ciphertexts ahead: online 125 ms per ciphertext (2007 ms per Pi_TShort attempt); preprocessing 4294 ms in all, 134 ms per ciphertext as run, for 4.0 attempts' worth (2 used): 1073 ms per attempt, so 47 ms per ciphertext at 1.39 attempts per batch of 32, plus conversion pairs 74 ms; 0 of 1 batches still generated on demand (0 ms, excluded from online)
+CheckBound: 13.0 rounds and 991925 products per call (2 calls)
+Pi_TShort per attempt: bits for y, r 28 ms, commit/open t 110 ms, CheckBound 1002 ms, comparison masks 0 ms; final openings 1 ms per ciphertext (batch size 1000000)

@@ -1,0 +1,20 @@
+== new 18:26:21 load 3.73 2.46 1.71
+
+** Benchmarks for the ballot proof:
+
+BENCH: ballot_prove                     = 672891534 cycles
+
+BENCH: ballot_verify                    = 275365910 cycles
+
+
+SIZE: ballot proof 28.10 KB (LaZer's estimate), ciphertext 11.81 KB
+
+** Benchmarks for the proof of shuffle (tau = 8):
+
+BENCH: shuffle_prove                    = 3793256612 cycles
+
+BENCH: shuffle_verify                   = 2050663974 cycles
+
+
+SIZE: v_j 9.18 KB, LNP proofs (incl. t_A, t_B) 174.05 KB, total 183.23 KB, per ballot 22.90 KB
+done new 18:34:11

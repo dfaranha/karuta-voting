@@ -2,7 +2,7 @@
 
 This is an implementation of the re-encryption mix-net without noise flooding of Kimura and Aranha, "More Efficient Lattice-Based Re-Encryption Mix-Nets Without Noise Flooding", following the paper's draft of 2026-10-28 (`Improving_Lattice_based_Mixnets_with_MPC_v2.pdf`). The plan and the map of reused code are in `BUILDING-BLOCKS.md`.
 
-The implementation of the draft of 2026-10-26 (N = 1024, k = 2, q = 2^41 − 859, W_S = 8, W_D = 16) is on the branch `draft-2026-10-26`, and that of the draft of 2026-10-24 (q = 2^38 − 315, W_S = 4, W_D = 4) is tagged `draft-2026-10-24`; the timings in "Measured", "End to end" and "MP-SPDZ baseline" are still the 2026-10-24 design's (see "Measured"). The implementation of the draft before it (q = 2^37 − 571, W_S = 2, one ciphertext per Π_TShort proof) is tagged `draft-2026-10-21`. Its development log is in `docs/DEVELOPMENT-2026-10-21.md`: how each MPC optimisation was found and what it was worth, the measured alternatives, the batch-size sweep and the WAN investigation. The techniques carry over to the current design; the figures there are for the previous one.
+The implementation of the draft of 2026-10-26 (N = 1024, k = 2, q = 2^41 − 859, W_S = 8, W_D = 16) is on the branch `draft-2026-10-26`, and that of the draft of 2026-10-24 (q = 2^38 − 315, W_S = 4, W_D = 4) is tagged `draft-2026-10-24`; "Measured" compares the current design with the 2026-10-26 one; the detailed timings after it, in "End to end" and in "MP-SPDZ baseline", are still the 2026-10-24 design's. The implementation of the draft before it (q = 2^37 − 571, W_S = 2, one ciphertext per Π_TShort proof) is tagged `draft-2026-10-21`. Its development log is in `docs/DEVELOPMENT-2026-10-21.md`: how each MPC optimisation was found and what it was worth, the measured alternatives, the batch-size sweep and the WAN investigation. The techniques carry over to the current design; the figures there are for the previous one.
 
 Code from the other repositories in `~/projects/mixnets` is copied here and adapted, and those repositories are never modified. LaZer, MP-SPDZ and the lattice-estimator are git submodules in `third_party/`. LaZer and MP-SPDZ point at branches of forks that carry the patches listed in `third_party/PATCHES-lazer.md` and `third_party/PATCHES-MP-SPDZ.md`. LaZer's HEXL and Falcon dependencies are built inside its submodule, by its own Makefile.
 
@@ -102,8 +102,48 @@ Per ballot, with 4 mix servers each publishing its proof and output ciphertexts,
 
 ## Measured
 
-> **These timings are for the draft of 2026-10-24** (tag `draft-2026-10-24`: q = 2^38 − 315, W_S = 4, Π_TShort on batches of W_D = 4 at 2.89 expected attempts), as are those in "End to end", the extrapolations and the baseline comparison. They have not been re-measured for the current design (N = 256, k = 8, q = 2^41 − 1035, W_S = 2, W_D = 32 at 1.39 expected attempts), whose ring elements are a quarter of the size, whose LNP proofs cover half the ballots per proof and whose Π_TShort attempts cover eight times the ciphertexts. The sizes in "Parameters and sizes" are current. The figures should be re-measured in one run, in a known machine state.
+### The 2026-10-28 design against the 2026-10-26 one
 
+Both designs were measured back to back on 2026-10-28, on the same Intel i7-10510U laptop with the same LaZer and MP-SPDZ, every process single-threaded, the 4 trustees as 4 processes over TLS on localhost, robust (GOD) backend unless noted: `make bench` and `scripts/paper-bench.sh` on the branch `draft-2026-10-26` (N = 1024, k = 2, W_S = 8, W_D = 16), then on this one (N = 256, k = 8, W_S = 2, W_D = 32). The load monitor saw nothing else above 12% of one core. The logs are in `docs/bench-2026-10-28/`. The machine ran the LaZer proofs about 1.8× slower than on 2026-10-26 (the old shuffle at 0.49 s per ballot against 0.28 s then), so only the ratios between the two columns are meaningful, not the absolute times.
+
+| Per ballot | 2026-10-26 design | 2026-10-28 design | Gain |
+|---|---|---|---|
+| Voter: encrypt and prove Π_Ballot (τ = 64) | 0.420 s | 0.284 s | 1.5× |
+| Board: verify Π_Ballot | 0.177 s | 0.118 s | 1.5× |
+| Π_Ballot alone, `make bench` (prove / verify) | 882 / 409 Mcycles | 673 / 275 Mcycles | 1.3× / 1.5× |
+| Mix server: shuffle and prove (τ = 64) | 0.493 s | 0.234 s | 2.1× |
+| Verify one mix server | 0.330 s | 0.107 s | 3.1× |
+| Π_Shuffle alone, `make bench` (τ = 8, prove / verify) | 1,239 / 791 Mcycles | 474 / 256 Mcycles | 2.6× / 3.1× |
+| Anyone: verify the whole board again (τ = 64, in all) | 98.9 s | 35.7 s | 2.8× |
+| Peak memory of `e2e` (4 mixes, τ = 64, in all) | 1.58 GB | 104 MB | 15× |
+| Trustees: online, Π*ModConv and Π_TShort | 78 ms | 38 ms | 2.1× |
+| Trustees: Π_TShort preprocessing at the expected attempts | 106 ms | 33 ms | 3.2× |
+| Trustees: conversion pairs | 138 ms | 37 ms | 3.7× |
+| Trustees: in all | 322 ms | 108 ms | 3.0× |
+| Trustees: decryption wall clock (τ = 64, preprocessing a batch ahead) | 0.37 s | 0.14 s | 2.7× |
+| Trustees: sent per trustee (τ = 64) | 6.5 MB | 2.3 MB | 2.9× |
+| Trustees: shared bits consumed (τ = 64) | 247,000 | 89,500 | 2.8× |
+| Trustees: rounds (τ = 64) | 5.0 | 3.9 | 1.3× |
+| Trustees, 50 ms round trips: online + preprocessing + pairs | 163 + 147 + 255 = 565 ms (τ = 16) | 125 + 47 + 74 = 246 ms (τ = 32) | 2.3× |
+| Trustees, 50 ms round trips: sent per trustee | 7.9 MB | 2.8 MB | 2.8× |
+| Trustees' peak memory (τ = 64, in all) | 558 MB | 212 MB | 2.6× |
+
+Per Π_TShort attempt, the online phase costs 0.99 s for a batch of 16 and 0.61 s for a batch of 32: CheckBound has 992,000 products per call instead of 1,784,000, since an attempt now masks (16 + 32) N = 12,288 coefficients against (4 + 16) N = 20,480, for twice the ciphertexts. The conversion pairs fall by the ratio of the degrees, 4×, as one pair is needed per plaintext coefficient. The LNP proofs gain less than the ring's 4×: the witness per ballot is about as long (k N ternary coefficients either way), and the gain comes from the smaller batch W_S = 2, whose prover cost per ballot grows with W_S in LaZer with dense statement matrices.
+
+Against the MP-SPDZ baselines, on one batch (τ = 16 for the old design, τ = 32 for the new), per ciphertext:
+
+| Implementation | 2026-10-26 | 2026-10-28 |
+|---|---|---|
+| karuta-voting, robust backend, on demand | 0.42 s (2 attempts) | 0.18 s (4 attempts, 1.39 expected) |
+| karuta-voting, abort backend | 1.26 s (1 attempt) | 0.38 s (1 attempt) |
+| MP-SPDZ program | 4.1 s, 77 MB sent by party 0 | 1.9 s, 22 MB |
+| MP-SPDZ programs, Fiat–Shamir challenge | 5.8 s | 1.6 s |
+
+**For the paper's §7.2 placeholders**, from these runs (laptop, single-threaded, localhost): shuffling and proving costs 0.23 s per ballot and server, about 2.8 days per server for τ = 2^20; the trustees' decryption costs 38 ms per ballot online, with 70 ms of preprocessing (33 ms of Π_TShort material and 37 ms of conversion pairs), about 31 h for τ = 2^20 in all; with 50 ms round trips, 125 ms online and 121 ms of preprocessing. In the machine state of 2026-10-26, which ran LaZer 1.8× faster, the shuffle would be about 0.13 s per ballot; the figures for the paper should come from one run on the final machine.
+
+### The 2026-10-24 design
+
+These are the figures of the draft of 2026-10-24 (tag `draft-2026-10-24`: q = 2^38 − 315, W_S = 4, Π_TShort on batches of W_D = 4 at 2.89 expected attempts), as are those in "End to end", the extrapolations and the baseline comparison further down. They are kept for the record and were not re-measured for the later designs.
 On an Intel i7-10510U laptop, every process single-threaded, the 4 trustees as 4 processes over TLS on localhost, robust (GOD) backend unless noted. `scripts/paper-bench.sh`, 2026-10-24, on a quiet machine (a load monitor saw no other process above 30% CPU); logs in `build/paper-bench/`.
 
 | Operation | Cost |
