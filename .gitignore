@@ -8,6 +8,9 @@ __pycache__/
 
 # the paper draft and the notes for its authors stay out of the repository
 /Improving_Lattice_based_Mixnets_with_MPC.pdf
+/Improving_Lattice_based_Mixnets_with_MPC_v*.pdf
+/PAPER-7.2-implementation.tex
 /PAPER-NOTES.md
+/PAPER-NOTES-2026-10-26.md
 /PAPER-NOTES-previous-draft.md
 /PAPER-NOTES-2026-10-24.md
