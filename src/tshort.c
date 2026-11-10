@@ -299,7 +299,8 @@ int tshort_check_with_t(const tshort_proof_t *pf, const bgv_pk_t *pk,
 	return ok;
 }
 
-/* On file: c, z (TS_LK + nb), r (TS_M0), N coefficients each, in [0, q). */
+/* On file: c, z (TS_LK + nb), r (TS_M0), N coefficients each, centred mod q
+ * and Rice-coded per element; tshort_proof_words bounds the size. */
 uint64_t tshort_proof_words(int nb) {
 	return (uint64_t) (1 + TS_LK + nb + TS_M0) * RING_N;
 }
@@ -307,23 +308,23 @@ uint64_t tshort_proof_words(int nb) {
 static int put_ring(FILE *f, const nmod_poly_t a) {
 	int64_t buf[RING_N];
 	for (slong i = 0; i < RING_N; i++) {
-		buf[i] = (int64_t) nmod_poly_get_coeff_ui(a, i);
+		buf[i] = ring_centre(nmod_poly_get_coeff_ui(a, i));
 	}
-	return io_put_words(f, buf, RING_N);
+	return io_put_ints(f, buf, RING_N);
 }
 
 static int get_ring(FILE *f, nmod_poly_t a) {
+	const int64_t h = (int64_t) (RING_Q / 2);
 	int64_t buf[RING_N];
-	if (!io_get_words(f, buf, RING_N)) {
+	if (!io_get_ints(f, buf, RING_N)) {
 		return 0;
 	}
-	nmod_poly_zero(a);
 	for (slong i = 0; i < RING_N; i++) {
-		if (buf[i] < 0 || (uint64_t) buf[i] >= RING_Q) {
+		if (buf[i] < -h || buf[i] > h) {
 			return 0;
 		}
-		nmod_poly_set_coeff_ui(a, i, (ulong) buf[i]);
 	}
+	ring_set_signed(a, buf);
 	return 1;
 }
 

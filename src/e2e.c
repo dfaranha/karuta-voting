@@ -116,7 +116,7 @@ static int read_ids(const char *name, uint8_t (*ids)[32], int n) {
 		ok = io_get_words(f, w, ID_WORDS);
 		memcpy(ids[k], w, 32);
 	}
-	return io_close_words(f, ok);
+	return io_end_words(f, ok);
 }
 
 static void *cast(void *arg) {
@@ -207,7 +207,7 @@ static void *cast(void *arg) {
 		t0 = now();
 		int v = fv && shuffle_proof_read(fv, pf) && shuffle_verify(out, pf, ballots, tau, &pk);
 		double tv = now() - t0;
-		if (fv) io_close_words(fv, 1);
+		v = io_end_words(fv, v);
 		shuffle_proof_free(pf);
 		ok &= v;
 		t_sp += tp;
@@ -304,9 +304,9 @@ static void *mixonly(void *arg) {
 		FILE *fv = io_open_words(p, shuffle_proof_words(tau));
 		pf = shuffle_proof_new_stream(tau, fv);
 		t0 = now();
-		const int v = fv && shuffle_proof_read(fv, pf) && shuffle_verify(out, pf, in, tau, &pk);
+		int v = fv && shuffle_proof_read(fv, pf) && shuffle_verify(out, pf, in, tau, &pk);
 		const double tv = now() - t0;
-		if (fv) io_close_words(fv, 1);
+		v = io_end_words(fv, v);
 		shuffle_proof_free(pf);
 		printf("mix server: verify %.0f s (%.3f s per ballot), %s\n", tv, tv / tau,
 				v ? "the proof verifies" : "PROOF REJECTED");
@@ -385,7 +385,7 @@ static void *verify(void *arg) {
 			ballot_context(ctx, (const uint8_t *) election, strlen(election), creds[k], 32);
 			if (ok && !ballot_verify(bp, ctx, &in[k], &pk)) nbad++;
 		}
-		ok = io_close_words(f, ok);
+		ok = io_end_words(f, ok);
 		ballot_proof_free(bp);
 		free(creds);
 		printf("board: %d ballot proofs %s\n", tau, !elig ? "not checked"
@@ -404,8 +404,8 @@ static void *verify(void *arg) {
 		/* streamed: the responses are read batch by batch while verifying */
 		shuffle_proof_t *pf = shuffle_proof_new_stream(tau, f);
 		const int rd = f && shuffle_proof_read(f, pf);
-		const int v = ok && rd && shuffle_verify(out, pf, in, tau, &pk);
-		io_close_words(f, 1);
+		int v = ok && rd && shuffle_verify(out, pf, in, tau, &pk);
+		v = io_end_words(f, v) && v;
 		printf("board: mix server %d: %s\n", s + 1, !ok || !rd
 				? "OUTPUT OR PROOF MISSING OR MALFORMED" : v ? "shuffle proof verifies"
 				: "SHUFFLE PROOF REJECTED");
@@ -465,7 +465,7 @@ static int verify_decryption(const nmod_poly_struct *tally, int nt) {
 		ok = tshort_proof_read(f, &pf, nb);
 		if (ok && !tshort_verify(&pf, &pk, &cts[k], &tally[k], nb)) nbad++;
 	}
-	ok = io_close_words(f, ok);
+	ok = io_end_words(f, ok);
 	tshort_proof_clear(&pf);
 	printf("decryption proofs: %s; ", !ok ? "MISSING OR MALFORMED"
 			: nbad ? "SOME REJECTED" : "all verify");

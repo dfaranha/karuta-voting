@@ -12,8 +12,6 @@ e2e=$root/build/e2e
 fail=0
 # the election id the board must be verified against, fixed beforehand
 eid=$(cat "$src/election-id.txt")
-# words per ballot proof, from the file (header 24 bytes)
-bwords=$(( ($(stat -c %s "$src/ballot-proofs.bin") - 24) / 8 / tau ))
 # bytes per ciphertext, (k + 1) N words, from the file (header 16 bytes)
 ctbytes=$(( ($(stat -c %s "$src/ballots.bin") - 16) / tau ))
 
@@ -63,16 +61,22 @@ case_ "a shuffle proof truncated" 'truncate -s -8 "$work/shuffle-1.bin"' verify
 case_ "a shuffle proof missing" 'rm "$work/shuffle-4.bin"' verify
 case_ "a ballot changed" 'flip "$work/ballots.bin" 64' verify
 case_ "a ballot proof changed" 'flip "$work/ballot-proofs.bin" 200' verify
-case_ "a ballot proof with an out-of-range word" 'python3 -I -c "import sys
-p = sys.argv[1]; b = bytearray(open(p, \"rb\").read()); b[-1] = 0x40; open(p, \"wb\").write(b)" "$work/ballot-proofs.bin"' verify
+case_ "a ballot proof with its last byte changed" 'python3 -I -c "import sys
+p = sys.argv[1]; b = bytearray(open(p, \"rb\").read()); b[-1] ^= 0x40; open(p, \"wb\").write(b)" "$work/ballot-proofs.bin"' verify
+case_ "a ballot proof with a byte appended" 'printf x >> "$work/ballot-proofs.bin"' verify
 case_ "two ballots attributed to each other's voters" 'python3 -I -c "import sys
 p = sys.argv[1]; b = bytearray(open(p, \"rb\").read()); h = 24
 b[h:h + 32], b[h + 32:h + 64] = b[h + 32:h + 64], b[h:h + 32]; open(p, \"wb\").write(b)" "$work/credentials.bin"' verify
 case_ "the ballots verified under another election" ':' verify "$eid-other"
+# (ballot proofs are records of a 4-byte length and the proof)
 case_ "a ballot copied, with its proof and credential, into another voter's slot" 'python3 -I -c "import sys
-for p, h, u in ((sys.argv[1], 16, int(sys.argv[5])), (sys.argv[2], 24, int(sys.argv[4]) * 8), (sys.argv[3], 24, 32)):
-    b = bytearray(open(p, \"rb\").read()); b[h + u:h + 2 * u] = b[h:h + u]; open(p, \"wb\").write(b)" \
-    "$work/ballots.bin" "$work/ballot-proofs.bin" "$work/credentials.bin" "$bwords" "$ctbytes"' verify
+for p, h, u in ((sys.argv[1], 16, int(sys.argv[4])), (sys.argv[3], 24, 32)):
+    b = bytearray(open(p, \"rb\").read()); b[h + u:h + 2 * u] = b[h:h + u]; open(p, \"wb\").write(b)
+p = sys.argv[2]; b = open(p, \"rb\").read(); h = 24
+l0 = int.from_bytes(b[h:h + 4], \"little\"); r0 = b[h:h + 4 + l0]
+l1 = int.from_bytes(b[h + 4 + l0:h + 8 + l0], \"little\")
+open(p, \"wb\").write(b[:h] + r0 + r0 + b[h + 8 + l0 + l1:])" \
+    "$work/ballots.bin" "$work/ballot-proofs.bin" "$work/credentials.bin" "$ctbytes"' verify
 case_ "a credential not among the eligible voters'" 'flip "$work/credentials.bin" 30' verify
 case_ "a plaintext changed" 'flip "$work/tally-P0.bin" 24' check
 case_ "a decryption proof changed" 'flip "$work/dproofs-P0.bin" 40' check

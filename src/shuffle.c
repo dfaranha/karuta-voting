@@ -549,7 +549,8 @@ void shuffle_proof_free(shuffle_proof_t *pf) {
  * every batch, then v_1 .. v_(tau-1) (N coefficients each, in [0, q)), then
  * per batch the rest of t_B (the rows LaZer's prover adds) and its
  * responses h, z_1, z_21, hint, z_3, z_4 and c; LNP elements as DEG
- * coefficients each, centred mod q. What the challenges hash comes first,
+ * coefficients each, centred mod q, each part Rice-coded (put_centred). The
+ * file's word count is a bound on its size. What the challenges hash comes first,
  * so that the rest can be written and read one batch at a time. */
 #define N_TBL 	(PARAMS->tbox->l)
 #define N_LNP 	(2 * N_TA + N_TB + N_H + N_Z1 + N_Z21 + 2 * N_Z34 + 1)
@@ -573,28 +574,28 @@ uint64_t shuffle_proof_words(int tau) {
 	return (uint64_t) (tau / SHUFFLE_W) * N_LNP * DEG + (uint64_t) (tau - 1) * RING_N;
 }
 
-/* len words of p, centred mod q */
+/* len coefficients of p, centred mod q and Rice-coded (io_put_ints): the
+ * short parts take about log2 of their size, the uniform ones about
+ * log2 q + 2 bits */
 static int put_centred(FILE *f, const int64_t *p, size_t len) {
 	const int64_t h = (int64_t) (RING_Q / 2);
-	int64_t buf[RING_N];
-	int ok = 1;
+	int64_t *buf = malloc(len * sizeof(int64_t));
+	int ok = buf != NULL;
 
-	for (size_t i = 0; i < len && ok; i += RING_N) {
-		const size_t m = len - i < RING_N ? len - i : RING_N;
-		for (size_t j = 0; j < m; j++) {
-			int64_t x = p[i + j] % (int64_t) RING_Q;
-			x += x > h ? -(int64_t) RING_Q : x < -h ? (int64_t) RING_Q : 0;
-			buf[j] = x;
-		}
-		ok = io_put_words(f, buf, m);
+	for (size_t i = 0; i < len && ok; i++) {
+		int64_t x = p[i] % (int64_t) RING_Q;
+		x += x > h ? -(int64_t) RING_Q : x < -h ? (int64_t) RING_Q : 0;
+		buf[i] = x;
 	}
+	ok = ok && io_put_ints(f, buf, len);
+	free(buf);
 	return ok;
 }
 
-/* len words into p, each centred mod q */
+/* len coefficients into p, each centred mod q */
 static int get_centred(FILE *f, int64_t *p, size_t len) {
 	const int64_t h = (int64_t) (RING_Q / 2);
-	int ok = io_get_words(f, p, len);
+	int ok = io_get_ints(f, p, len);
 
 	for (size_t i = 0; i < len && ok; i++) {
 		ok = p[i] >= -h && p[i] <= h;
@@ -628,7 +629,7 @@ static int get_resp(FILE *f, shuffle_proof_t *pf, int b, int r) {
 
 /* The commitments, as hashed, and the v_j. */
 static int put_head(FILE *f, const shuffle_proof_t *pf) {
-	int64_t buf[RING_N];
+	uint64_t buf[RING_N];
 	int ok = put_centred(f, pf->tA1, (size_t) pf->nb * N_TA * DEG);
 
 	for (int b = 0; b < pf->nb && ok; b++) {
@@ -636,26 +637,25 @@ static int put_head(FILE *f, const shuffle_proof_t *pf) {
 	}
 	for (int j = 1; j < pf->tau && ok; j++) {
 		for (slong i = 0; i < RING_N; i++) {
-			buf[i] = (int64_t) nmod_poly_get_coeff_ui(pf->v[j], i);
+			buf[i] = nmod_poly_get_coeff_ui(pf->v[j], i);
 		}
-		ok = io_put_words(f, buf, RING_N);
+		ok = io_put_modq(f, buf, RING_N);
 	}
 	return ok;
 }
 
 static int get_head(FILE *f, shuffle_proof_t *pf) {
-	int64_t buf[RING_N];
+	uint64_t buf[RING_N];
 	int ok = get_centred(f, pf->tA1, (size_t) pf->nb * N_TA * DEG);
 
 	for (int b = 0; b < pf->nb && ok; b++) {
 		ok = get_centred(f, blk(pf->tB, b, N_TB), (size_t) N_TBL * DEG);
 	}
 	for (int j = 1; j < pf->tau && ok; j++) {
-		ok = io_get_words(f, buf, RING_N);
+		ok = io_get_modq(f, buf, RING_N);
 		nmod_poly_zero(pf->v[j]);
 		for (slong i = 0; i < RING_N && ok; i++) {
-			ok = buf[i] >= 0 && (uint64_t) buf[i] < RING_Q;
-			nmod_poly_set_coeff_ui(pf->v[j], i, (ulong) buf[i]);
+			nmod_poly_set_coeff_ui(pf->v[j], i, buf[i]);
 		}
 	}
 	return ok;

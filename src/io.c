@@ -15,7 +15,8 @@
 #include "io.h"
 #include "ring.h"
 
-#define IO_MAGIC 	"KARUTAE1"
+/* E2: polynomials at Q_BITS bits per coefficient, proofs coded compactly */
+#define IO_MAGIC 	"KARUTAE2"
 #define IO_PK 		1
 #define IO_CTS 		2
 #define IO_POLYS 	3
@@ -90,28 +91,205 @@ static FILE *open_read_sized(const char *path, uint32_t kind, uint32_t *count,
 	return f;
 }
 
+/*----------------------------------------------------------------------------*/
+/* Bit-level coding, byte-aligned per call                                    */
+/*----------------------------------------------------------------------------*/
+
+typedef struct {
+	uint8_t *buf;
+	size_t len;
+	uint64_t acc;	/* pending bits, least significant first */
+	int n;
+} bitw_t;
+
+static void bw_put(bitw_t *w, uint64_t v, int bits) {
+	while (bits > 0) {
+		const int take = bits < 32 ? bits : 32;
+		w->acc |= (v & ((1ULL << take) - 1)) << w->n;
+		w->n += take;
+		v = take < 64 ? v >> take : 0;
+		bits -= take;
+		while (w->n >= 8) {
+			w->buf[w->len++] = (uint8_t) w->acc;
+			w->acc >>= 8;
+			w->n -= 8;
+		}
+	}
+}
+
+/* pad with zero bits to a byte and write out */
+static int bw_flush(bitw_t *w, FILE *f) {
+	if (w->n > 0) {
+		w->buf[w->len++] = (uint8_t) w->acc;
+	}
+	return fwrite(w->buf, 1, w->len, f) == w->len;
+}
+
+typedef struct {
+	FILE *f;
+	uint64_t acc;
+	int n, ok;
+} bitr_t;
+
+static uint64_t br_get(bitr_t *r, int bits) {
+	uint64_t v = 0;
+	int got = 0;
+	while (got < bits && r->ok) {
+		if (r->n == 0) {
+			const int c = getc_unlocked(r->f);
+			if (c == EOF) {
+				r->ok = 0;
+				break;
+			}
+			r->acc = (uint64_t) c;
+			r->n = 8;
+		}
+		const int take = bits - got < r->n ? bits - got : r->n;
+		v |= (r->acc & ((1ULL << take) - 1)) << got;
+		r->acc >>= take;
+		r->n -= take;
+		got += take;
+	}
+	return v;
+}
+
+/* the padding up to the byte must be zero, so that each value has one
+ * encoding */
+static int br_end(bitr_t *r) {
+	return r->ok && r->acc == 0;
+}
+
+int io_put_modq(FILE *f, const uint64_t *x, size_t n) {
+	bitw_t w = { malloc(n * Q_BITS / 8 + 16), 0, 0, 0 };
+	int ok = w.buf != NULL;
+	for (size_t i = 0; i < n && ok; i++) {
+		bw_put(&w, x[i], Q_BITS);
+	}
+	ok = ok && bw_flush(&w, f);
+	free(w.buf);
+	return ok;
+}
+
+int io_get_modq(FILE *f, uint64_t *x, size_t n) {
+	bitr_t r = { f, 0, 0, 1 };
+	for (size_t i = 0; i < n && r.ok; i++) {
+		x[i] = br_get(&r, Q_BITS);
+		r.ok = x[i] < RING_Q;
+	}
+	return br_end(&r);
+}
+
+/* Signed integers by Rice coding of their zigzag form u: u >> k in unary
+ * (ones, then a zero) and the low k bits, with an escape (RICE_ESC ones,
+ * then u in 64 bits) for large quotients. One byte gives k, which is chosen
+ * from the values by a fixed rule, so that the reader can check it: with
+ * the zero padding, every list of values has a single encoding. */
+#define RICE_ESC 	32
+
+static uint64_t zigzag(int64_t x) {
+	return ((uint64_t) x << 1) ^ (uint64_t) (x >> 63);
+}
+
+static int64_t unzigzag(uint64_t u) {
+	return (int64_t) (u >> 1) ^ -(int64_t) (u & 1);
+}
+
+static uint64_t rice_cost(const int64_t *x, size_t n, int k) {
+	uint64_t c = 0;
+	for (size_t i = 0; i < n; i++) {
+		const uint64_t q = zigzag(x[i]) >> k;
+		c += q >= RICE_ESC ? RICE_ESC + 64 : q + 1 + (uint64_t) k;
+	}
+	return c;
+}
+
+/* the cheapest k near log2 of the mean, the smallest on ties */
+static int rice_k(const int64_t *x, size_t n) {
+	long double m = 0;
+	for (size_t i = 0; i < n; i++) {
+		m += (long double) zigzag(x[i]);
+	}
+	m = n ? m / n : 0;
+	int k0 = 0;
+	while (k0 < 62 && (long double) (1ULL << (k0 + 1)) <= m + 1) {
+		k0++;
+	}
+	int best = -1;
+	uint64_t bc = 0;
+	for (int k = k0 > 2 ? k0 - 2 : 0; k <= k0 + 2 && k <= 62; k++) {
+		const uint64_t c = rice_cost(x, n, k);
+		if (best < 0 || c < bc) {
+			best = k;
+			bc = c;
+		}
+	}
+	return best;
+}
+
+int io_put_ints(FILE *f, const int64_t *x, size_t n) {
+	const int k = rice_k(x, n);
+	bitw_t w = { malloc((rice_cost(x, n, k) + 7) / 8 + 16), 0, 0, 0 };
+	int ok = w.buf != NULL;
+	if (ok) {
+		bw_put(&w, (uint64_t) k, 8);
+		for (size_t i = 0; i < n; i++) {
+			const uint64_t u = zigzag(x[i]), q = u >> k;
+			if (q >= RICE_ESC) {
+				bw_put(&w, (1ULL << RICE_ESC) - 1, RICE_ESC);
+				bw_put(&w, u, 64);
+			} else {
+				bw_put(&w, (1ULL << q) - 1, (int) q + 1);	/* q ones, a zero */
+				bw_put(&w, u, k);
+			}
+		}
+		ok = bw_flush(&w, f);
+	}
+	free(w.buf);
+	return ok;
+}
+
+int io_get_ints(FILE *f, int64_t *x, size_t n) {
+	bitr_t r = { f, 0, 0, 1 };
+	const int k = (int) br_get(&r, 8);
+	r.ok = r.ok && k <= 62;
+	for (size_t i = 0; i < n && r.ok; i++) {
+		uint64_t q = 0, u;
+		while (q < RICE_ESC && br_get(&r, 1) == 1 && r.ok) {
+			q++;
+		}
+		if (q == RICE_ESC) {
+			u = br_get(&r, 64);
+			r.ok = r.ok && (u >> k) >= RICE_ESC;	/* the escape only when needed */
+		} else {
+			u = (q << k) | br_get(&r, k);
+		}
+		x[i] = unzigzag(u);
+	}
+	return br_end(&r) && rice_k(x, n) == k;
+}
+
 static int put_poly(FILE *f, const nmod_poly_t a) {
 	uint64_t buf[RING_N];
 	for (slong i = 0; i < RING_N; i++) {
 		buf[i] = nmod_poly_get_coeff_ui(a, i);
 	}
-	return fwrite(buf, sizeof(buf), 1, f) == 1;
+	return io_put_modq(f, buf, RING_N);
 }
 
 static int get_poly(FILE *f, nmod_poly_t a) {
 	uint64_t buf[RING_N];
-	if (fread(buf, sizeof(buf), 1, f) != 1) {
+	if (!io_get_modq(f, buf, RING_N)) {
 		return 0;
 	}
 	nmod_poly_zero(a);
 	for (slong i = 0; i < RING_N; i++) {
-		if (buf[i] >= RING_Q) {
-			return 0;
-		}
 		nmod_poly_set_coeff_ui(a, i, buf[i]);
 	}
 	return 1;
 }
+
+/* bytes of a polynomial on file */
+#define POLY_BYTES 	(((uint64_t) RING_N * Q_BITS + 7) / 8)
 
 int io_write_pk(const char *path, const bgv_pk_t *pk) {
 	FILE *f = open_write(path, IO_PK, 1);
@@ -133,7 +311,7 @@ int io_write_pk(const char *path, const bgv_pk_t *pk) {
 int io_read_pk(const char *path, bgv_pk_t *pk) {
 	uint32_t n;
 	FILE *f = open_read_sized(path, IO_PK, &n, (uint64_t) BGV_K * (BGV_K + 1)
-			* RING_N * 8);
+			* POLY_BYTES);
 	int ok = f != NULL && n == 1;
 	for (int i = 0; i < BGV_K && ok; i++) {
 		for (int j = 0; j < BGV_K && ok; j++) {
@@ -220,7 +398,7 @@ int io_write_cts(const char *path, const bgv_ct_t *c, int n) {
 
 int io_read_cts(const char *path, bgv_ct_t **c, int *n) {
 	uint32_t m;
-	FILE *f = open_read_sized(path, IO_CTS, &m, (uint64_t) (BGV_K + 1) * RING_N * 8);
+	FILE *f = open_read_sized(path, IO_CTS, &m, (uint64_t) (BGV_K + 1) * POLY_BYTES);
 	int ok = f != NULL;
 	*c = NULL;
 	*n = 0;
@@ -248,7 +426,7 @@ int io_read_cts(const char *path, bgv_ct_t **c, int *n) {
 
 FILE *io_open_cts(const char *path, int *n) {
 	uint32_t m;
-	FILE *f = open_read_sized(path, IO_CTS, &m, (uint64_t) (BGV_K + 1) * RING_N * 8);
+	FILE *f = open_read_sized(path, IO_CTS, &m, (uint64_t) (BGV_K + 1) * POLY_BYTES);
 	*n = f != NULL ? (int) m : 0;
 	return f;
 }
@@ -299,7 +477,7 @@ int io_write_secret_polys(const char *path, const nmod_poly_struct *a, int n) {
 
 int io_read_polys(const char *path, nmod_poly_struct **a, int *n) {
 	uint32_t m;
-	FILE *f = open_read_sized(path, IO_POLYS, &m, (uint64_t) RING_N * 8);
+	FILE *f = open_read_sized(path, IO_POLYS, &m, POLY_BYTES);
 	int ok = f != NULL;
 	*a = NULL;
 	*n = 0;
@@ -346,7 +524,7 @@ FILE *io_open_words(const char *path, uint64_t n) {
 		return NULL;
 	}
 	if (c != 0 || fread(&m, 8, 1, f) != 1 || m != n
-			|| (uint64_t) remaining(f) != n * 8) {
+			|| (uint64_t) remaining(f) > n * 8) {
 		fclose(f);
 		return NULL;
 	}
@@ -357,6 +535,14 @@ int io_close_words(FILE *f, int ok) {
 	if (f == NULL) {
 		return 0;
 	}
+	return (fclose(f) == 0) && ok;
+}
+
+int io_end_words(FILE *f, int ok) {
+	if (f == NULL) {
+		return 0;
+	}
+	ok = ok && getc(f) == EOF;
 	return (fclose(f) == 0) && ok;
 }
 

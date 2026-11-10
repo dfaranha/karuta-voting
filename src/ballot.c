@@ -374,46 +374,72 @@ uint64_t ballot_proof_words(void) {
 			+ 2 * (256 / DEG) + 1) * DEG;
 }
 
+/* On file: a 4-byte length, then the proof's parts (as ballot_parts, then
+ * c), each centred mod q and Rice-coded (io_put_ints); the length lets a
+ * board find each voter's proof. ballot_proof_words bounds the size. */
 int ballot_proof_write(FILE *f, ballot_proof_t *pf) {
 	const int64_t h = (int64_t) (RING_Q / 2);
 	polyvec_ptr v[8];
-	int64_t buf[DEG];
-	int ok = 1;
+	char *mem = NULL;
+	size_t mlen = 0;
+	FILE *m = open_memstream(&mem, &mlen);
+	int ok = m != NULL;
 
 	ballot_parts(pf, v);
 	for (int k = 0; k <= 8 && ok; k++) {
 		const unsigned len = k < 8 ? polyvec_get_nelems(v[k]) : 1;
+		int64_t *buf = malloc((size_t) len * DEG * sizeof(int64_t));
+		ok = buf != NULL;
 		for (unsigned e = 0; e < len && ok; e++) {
-			poly_get_coeffvec_i64(buf, k < 8 ? polyvec_get_elem(v[k], e) : pf->c);
+			int64_t *b = buf + (size_t) e * DEG;
+			poly_get_coeffvec_i64(b, k < 8 ? polyvec_get_elem(v[k], e) : pf->c);
 			for (int j = 0; j < DEG; j++) {
-				int64_t x = buf[j] % (int64_t) RING_Q;
-				buf[j] = x + (x > h ? -(int64_t) RING_Q : x < -h ? (int64_t) RING_Q : 0);
+				int64_t x = b[j] % (int64_t) RING_Q;
+				b[j] = x + (x > h ? -(int64_t) RING_Q : x < -h ? (int64_t) RING_Q : 0);
 			}
-			ok = io_put_words(f, buf, DEG);
 		}
+		ok = ok && io_put_ints(m, buf, (size_t) len * DEG);
+		free(buf);
 	}
+	if (m) {
+		ok = (fclose(m) == 0) && ok;
+	}
+	uint32_t l = (uint32_t) mlen;
+	ok = ok && fwrite(&l, 4, 1, f) == 1 && fwrite(mem, 1, mlen, f) == mlen;
+	free(mem);
 	return ok;
 }
 
 int ballot_proof_read(FILE *f, ballot_proof_t *pf) {
 	const int64_t h = (int64_t) (RING_Q / 2);
 	polyvec_ptr v[8];
-	int64_t buf[DEG];
-	int ok = 1;
+	uint32_t l;
+	int ok = fread(&l, 4, 1, f) == 1 && l > 0 && l <= ballot_proof_words() * 8;
+	char *mem = ok ? malloc(l) : NULL;
+	ok = ok && mem != NULL && fread(mem, 1, l, f) == l;
+	FILE *m = ok ? fmemopen(mem, l, "rb") : NULL;
+	ok = ok && m != NULL;
 
 	ballot_parts(pf, v);
 	for (int k = 0; k <= 8 && ok; k++) {
 		const unsigned len = k < 8 ? polyvec_get_nelems(v[k]) : 1;
-		for (unsigned e = 0; e < len && ok; e++) {
-			ok = io_get_words(f, buf, DEG);
-			for (int j = 0; j < DEG && ok; j++) {
-				ok = buf[j] >= -h && buf[j] <= h;
-			}
-			if (ok) {
-				poly_set_coeffvec_i64(k < 8 ? polyvec_get_elem(v[k], e) : pf->c, buf);
-			}
+		int64_t *buf = malloc((size_t) len * DEG * sizeof(int64_t));
+		ok = buf != NULL && io_get_ints(m, buf, (size_t) len * DEG);
+		for (size_t j = 0; j < (size_t) len * DEG && ok; j++) {
+			ok = buf[j] >= -h && buf[j] <= h;
 		}
+		for (unsigned e = 0; e < len && ok; e++) {
+			poly_set_coeffvec_i64(k < 8 ? polyvec_get_elem(v[k], e) : pf->c,
+					buf + (size_t) e * DEG);
+		}
+		free(buf);
 	}
+	/* the length must be exactly the proof's */
+	ok = ok && getc(m) == EOF;
+	if (m) {
+		fclose(m);
+	}
+	free(mem);
 	return ok;
 }
 
