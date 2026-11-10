@@ -32,7 +32,11 @@
  * size), KARUTA_SETUP_TIMEOUT (robust backend: seconds to wait for all peers
  * at connection setup, default 60), KARUTA_PREP_AHEAD=k (robust backend: generate the preprocessing for
  * k ciphertexts at a time, rounded up to whole batches of W_D, before
- * decrypting them, so that decryption is purely online), KARUTA_TIMEOUT (robust backend: seconds per round before a peer counts
+ * decrypting them, so that decryption is purely online), KARUTA_PAIRS=k
+ * (conversion pairs made k ciphertexts at a time, default 256, rounded up to
+ * whole batches, just before those ciphertexts: with the ciphertexts read
+ * and the plaintexts written one at a time, a trustee's memory does not
+ * grow with their number), KARUTA_TIMEOUT (robust backend: seconds per round before a peer counts
  * as silent, default 60), KARUTA_CHEAT=<party>:<mode> (robust backend, for
  * tests: that party deviates; modes open, deal1, deal2, vss, vss2, mul,
  * fastmul, fastonly, bcast, prss, long (oversized messages), silent@<round>
