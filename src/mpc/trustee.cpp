@@ -515,58 +515,85 @@ static void gen_pairs(MPC& mpc, size_t count,
 /* Pi*_ModConv (Figure 5)                                                     */
 /*----------------------------------------------------------------------------*/
 
-/* Reveal x_p = x_q mod p for shared x_q (N coefficients, ||x_q||oo <= B_Dec),
- * consuming conversion pairs from (rq, d0) at *pos. Returns the number of
- * attempts. */
-static int modconv(MPC& mpc,
-		const std::vector<SShare>& xq, std::vector<SShare>& rq,
-		std::vector<SShare>& d0, size_t& pos, uint64_t bdec, nmod_poly_t xp) {
+/* Reveal x_p = x_q mod p for the shared x_q of nct ciphertexts (N
+ * coefficients each, the j-th at xq[j N ..], ||x_q||oo <= B_Dec), consuming
+ * conversion pairs from (rq, d0) at *pos and writing xp[j]. Each step's
+ * openings are merged across the ciphertexts: two rounds for a batch
+ * instead of two per ciphertext, which is what counts under latency. Each
+ * ciphertext still consumes its own pairs, in order, and retries alone with
+ * fresh ones. Returns the number of attempts. */
+static int modconv_batch(MPC& mpc, const std::vector<SShare>& xq, int nct,
+		std::vector<SShare>& rq, std::vector<SShare>& d0, size_t& pos,
+		uint64_t bdec, nmod_poly_struct *xp) {
 	const int64_t lim = (int64_t) (RING_Q / 2) - (int64_t) bdec;
-	for (int attempt = 1;; attempt++) {
-		if (pos + RING_N > rq.size()) {
+	const int64_t half = (int64_t) (RING_Q / 2);
+	std::vector<int> todo(nct);
+	for (int j = 0; j < nct; j++) todo[j] = j;
+	int attempts = 0;
+	while (!todo.empty()) {
+		const size_t nt = todo.size();
+		attempts += (int) nt;
+		if (pos + nt * RING_N > rq.size()) {
 			/* the spare set was used up by retries: make more (dropping the
 			 * consumed ones), rather than fail */
 			std::vector<SShare> more_rq, more_d0;
 			size_t proposed;
-			gen_pairs(mpc, 4 * RING_N, more_rq, more_d0, proposed);
+			gen_pairs(mpc, std::max<size_t>(4, nt) * RING_N, more_rq, more_d0, proposed);
 			rq.erase(rq.begin(), rq.begin() + pos);
 			d0.erase(d0.begin(), d0.begin() + pos);
 			pos = 0;
 			rq.insert(rq.end(), more_rq.begin(), more_rq.end());
 			d0.insert(d0.end(), more_d0.begin(), more_d0.end());
 		}
-		std::vector<SShare> y(RING_N);
-		for (slong i = 0; i < RING_N; i++) {
-			y[i] = xq[i] + rq[pos + i];
+		std::vector<SShare> y(nt * RING_N);
+		for (size_t i = 0; i < nt; i++) {
+			for (slong c = 0; c < RING_N; c++) {
+				y[i * RING_N + c] = xq[(size_t) todo[i] * RING_N + c] + rq[pos + i * RING_N + c];
+			}
 		}
 		std::vector<uint64_t> yo;
-		mpc.open(y, 0, RING_N, yo);
-		int fine = 1;
-		for (slong i = 0; i < RING_N && fine; i++) {
-			int64_t c = centre_u64(yo[i]);
-			fine = (c <= lim && c >= -lim);
+		mpc.open(y, 0, nt * RING_N, yo);
+		/* the ciphertexts whose y is in range open their d_0 */
+		std::vector<size_t> fine;
+		for (size_t i = 0; i < nt; i++) {
+			int f = 1;
+			for (slong c = 0; c < RING_N && f; c++) {
+				int64_t v = centre_u64(yo[i * RING_N + c]);
+				f = (v <= lim && v >= -lim);
+			}
+			if (f) fine.push_back(i);
 		}
-		if (!fine) {
-			pos += RING_N;	/* discard the pairs, retry with fresh ones */
-			continue;
+		std::vector<SShare> dsel(fine.size() * RING_N);
+		for (size_t f = 0; f < fine.size(); f++) {
+			for (slong c = 0; c < RING_N; c++) {
+				dsel[f * RING_N + c] = d0[pos + fine[f] * RING_N + c];
+			}
 		}
 		std::vector<uint64_t> d0o;
-		mpc.open(d0, pos, RING_N, d0o);
-		pos += RING_N;
-		int64_t v[RING_N];
-		const int64_t half = (int64_t) (RING_Q / 2);
-		for (slong i = 0; i < RING_N; i++) {
-			int64_t rp = ((int64_t) d0o[i] - half) % BGV_P;
-			int64_t x = (centre_u64(yo[i]) - rp) % BGV_P;
-			if (x > BGV_P / 2) x -= BGV_P;
-			if (x < -(BGV_P / 2)) x += BGV_P;
-			v[i] = x;
+		mpc.open(dsel, 0, dsel.size(), d0o);
+		std::vector<int> retry;
+		size_t f = 0;
+		for (size_t i = 0; i < nt; i++) {
+			if (f < fine.size() && fine[f] == i) {
+				int64_t v[RING_N];
+				for (slong c = 0; c < RING_N; c++) {
+					int64_t rp = ((int64_t) d0o[f * RING_N + c] - half) % BGV_P;
+					int64_t x = (centre_u64(yo[i * RING_N + c]) - rp) % BGV_P;
+					if (x > BGV_P / 2) x -= BGV_P;
+					if (x < -(BGV_P / 2)) x += BGV_P;
+					v[c] = x;
+				}
+				ring_set_signed(&xp[todo[i]], v);
+				f++;
+			} else {
+				retry.push_back(todo[i]);	/* its pairs are discarded */
+			}
 		}
-		ring_set_signed(xp, v);
-		return attempt;
+		pos += nt * RING_N;
+		todo.swap(retry);
 	}
+	return attempts;
 }
-
 
 /*----------------------------------------------------------------------------*/
 /* Exact comparisons (CheckBound, Section 6.2)                                */
@@ -1434,10 +1461,12 @@ int main(int argc, char *argv[]) {
 	/* the current batch of up to W_D ciphertexts: ciphertexts, plaintexts and
 	 * the witness w = (s, eps, E^(0), ...) */
 	bgv_ct_t bct[TS_WD];
-	nmod_poly_struct bxp[TS_WD];
+	nmod_poly_struct bxp[TS_WD], bm[TS_WD];
+	std::vector<SShare> bxq((size_t) TS_WD * RING_N);	/* the batch's [x_q] */
 	for (int b = 0; b < TS_WD; b++) {
 		bgv_ct_init(&bct[b]);
 		ring_init(&bxp[b]);
+		ring_init(&bm[b]);
 	}
 	std::vector<SShare> w((size_t) TS_LW * RING_N);
 	for (size_t i = 0; i < 2 * KN; i++) w[i] = sk[i];
@@ -1513,28 +1542,33 @@ int main(int argc, char *argv[]) {
 			nmod_poly_sub(x, x, t);
 		}
 		ring_clear(sj);
-		std::vector<SShare> xsh(RING_N);
-		poly_to_shares(xsh, 0, x);
-		attempts += modconv(mpc, xsh, rq, d0, pos, bnd.bdec, xp);
-		t_online += ms_since(t2);
-		if (!decrypt) ok &= nmod_poly_equal(xp, m);
-		if (ftl) tlok = tlok && io_put_poly(ftl, xp);
-
-		/* the ciphertext joins the batch, with [E] = ([x_q] - x_p) / p */
+		/* the ciphertext joins the batch */
+		poly_to_shares(bxq, (size_t) nb * RING_N, x);
 		for (int j = 0; j < BGV_K; j++) nmod_poly_set(bct[nb].c1[j], ct.c1[j]);
 		nmod_poly_set(bct[nb].c2, ct.c2);
-		nmod_poly_set(&bxp[nb], xp);
-		{
-			nmod_poly_t Ep;
-			ring_init(Ep);
-			nmod_poly_sub(Ep, x, xp);
-			nmod_poly_scalar_mul_nmod(Ep, Ep, nmod_inv(BGV_P, ring_mod()));
-			poly_to_shares(w, (size_t) (TS_LK + nb) * RING_N, Ep);
-			ring_clear(Ep);
-		}
+		if (!decrypt) nmod_poly_set(&bm[nb], m);
 		nb++;
 		t_dec += ms_since(t2);
 		if (nb < TS_WD && k + 1 < NCT) continue;
+
+		/* Pi*_ModConv for the batch, then [E] = ([x_q] - x_p) / p */
+		t2 = Clock::now();
+		attempts += modconv_batch(mpc, bxq, nb, rq, d0, pos, bnd.bdec, bxp);
+		t_online += ms_since(t2);
+		{
+			nmod_poly_t Ep;
+			ring_init(Ep);
+			for (int b = 0; b < nb; b++) {
+				if (!decrypt) ok &= nmod_poly_equal(&bxp[b], &bm[b]);
+				if (ftl) tlok = tlok && io_put_poly(ftl, &bxp[b]);
+				shares_to_poly(Ep, bxq, (size_t) b * RING_N);
+				nmod_poly_sub(Ep, Ep, &bxp[b]);
+				nmod_poly_scalar_mul_nmod(Ep, Ep, nmod_inv(BGV_P, ring_mod()));
+				poly_to_shares(w, (size_t) (TS_LK + b) * RING_N, Ep);
+			}
+			ring_clear(Ep);
+		}
+		t_dec += ms_since(t2);
 
 		/* Pi_TShort for the batch */
 		auto t3 = Clock::now();
@@ -1597,7 +1631,9 @@ int main(int argc, char *argv[]) {
 	for (int b = 0; b < TS_WD; b++) {
 		bgv_ct_clear(&bct[b]);
 		ring_clear(&bxp[b]);
+		ring_clear(&bm[b]);
 	}
+	sodium_memzero(bxq.data(), sizeof(SShare) * bxq.size());
 	mpc.check();
 	if (decrypt) {
 		dpok = io_close_words(fdp, dpok);
