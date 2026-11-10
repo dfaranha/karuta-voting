@@ -18,6 +18,7 @@
  */
 
 #include <string.h>
+#include <time.h>
 #include <stdlib.h>
 #include <pthread.h>
 #include <flint/nmod.h>
@@ -838,6 +839,20 @@ static void batch_witness(lnp_batch_t *lb, int b, const int *perm,
 	ring_clear(g);
 }
 
+/* KARUTA_PROGRESS=1: a line on stderr per 1% of each pass over the
+ * batches, for following long runs. */
+static void progress(const char *pass, int b, int nb) {
+	static int on = -1;
+	if (on < 0) on = getenv("KARUTA_PROGRESS") && strcmp(getenv("KARUTA_PROGRESS"), "1") == 0;
+	const int step = nb >= 100 ? nb / 100 : 1;
+	if (on && ((b + 1) % step == 0 || b + 1 == nb)) {
+		char ts[32];
+		const time_t now = time(NULL);
+		strftime(ts, sizeof(ts), "%F %T", localtime(&now));
+		fprintf(stderr, "shuffle: %s, batch %d/%d (%s)\n", pass, b + 1, nb, ts);
+	}
+}
+
 int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 		int tau, const bgv_pk_t *pk) {
 	const abdlop_params_struct *tbox = PARAMS->tbox;
@@ -896,6 +911,7 @@ int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 				A2prime, Bprime, tbox);
 		pack(blk(pf->tA1, b, N_TA), lb.tA1, N_TA);
 		batch_free(&lb);
+		progress("commit t_A", b, nb);
 	}
 
 	T_LAP(T_COMMIT_A);
@@ -943,6 +959,7 @@ int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 		pack(blk(pf->tB, b, N_TB), lb.tB, N_TB);
 		pack(blk(tA2, b, N_TA), lb.tA2, N_TA);
 		batch_free(&lb);
+		progress("commit t_B", b, nb);
 	}
 
 	T_LAP(T_COMMIT_B);
@@ -993,6 +1010,7 @@ int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 		if (pf->rf) ok = put_resp(pf->rf, pf, b, 0);
 		batch_free(&lb);
 		stmt_clear(&st);
+		progress("LNP proofs", b, nb);
 	}
 
 	bgv_rand_clear(&e);

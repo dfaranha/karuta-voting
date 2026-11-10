@@ -31,6 +31,12 @@
  *       shuffle proof in the chain from ballots.bin, and that mixed.bin is
  *       the last server's output.
  *
+ *   e2e mix <dir> <tau>
+ *       One mix server alone, for measuring it at scale: tau fresh
+ *       encryptions of random votes (no ballot proofs), one shuffle with its
+ *       proof streamed to shuffle-1.bin, and ballots.bin and mix-1.bin;
+ *       KARUTA_MIX_VERIFY=1 also verifies the proof from the file.
+ *
  *   e2e check <dir> [tally file = tally.bin] [decryption proofs]
  *             [candidates = 8]
  *       Checks that mixed.bin is the last mix server's output, verifies a
@@ -232,6 +238,87 @@ static void *cast(void *arg) {
 	free(votes);
 	free(ballots);
 	free(out);
+	bgv_rand_clear(&e);
+	bgv_pk_clear(&pk);
+	status = !ok;
+	return NULL;
+}
+
+/* One mix server alone, for measuring it at scale: tau fresh encryptions
+ * of random votes (no ballot proofs, which the shuffle does not use), one
+ * shuffle with its proof streamed to shuffle-1.bin, and the input and output
+ * written to ballots.bin and mix-1.bin; with KARUTA_MIX_VERIFY=1 the proof
+ * is also verified from the file. */
+static void *mixonly(void *arg) {
+	char p[4096];
+	bgv_pk_t pk;
+	bgv_rand_t e;
+	nmod_poly_t m;
+	int ok = 1;
+	const int vf = getenv("KARUTA_MIX_VERIFY") && strcmp(getenv("KARUTA_MIX_VERIFY"), "1") == 0;
+
+	shuffle_setup();
+	bgv_pk_init(&pk);
+	if (!io_read_agreed_pk(dir, XI2, &pk)) {
+		fprintf(stderr, "e2e: no public key agreed by enough trustees in %s\n", dir);
+		status = 1;
+		return NULL;
+	}
+	bgv_rand_init(&e);
+	ring_init(m);
+	bgv_ct_t *in = malloc(sizeof(bgv_ct_t) * tau), *out = malloc(sizeof(bgv_ct_t) * tau);
+	double t0 = now();
+	for (int k = 0; k < tau; k++) {
+		unsigned char r;
+		bgv_ct_init(&in[k]);
+		bgv_ct_init(&out[k]);
+		fastrandombytes(&r, 1);
+		nmod_poly_zero(m);
+		nmod_poly_set_coeff_ui(m, r % ncand, 1);
+		bgv_rand_sample(&e, NULL);
+		bgv_encrypt(&in[k], &pk, m, &e);
+	}
+	const double te = now() - t0;
+	fprintf(stderr, "mix: %d ballots encrypted in %.0f s\n", tau, te);
+	path(p, sizeof(p), "ballots.bin");
+	ok &= io_write_cts(p, in, tau);
+
+	path(p, sizeof(p), "shuffle-1.bin");
+	FILE *fs = io_create_words(p, shuffle_proof_words(tau));
+	ok &= fs != NULL;
+	shuffle_proof_t *pf = shuffle_proof_new_stream(tau, fs);
+	shuffle_size_t sz = { 0 };
+	t0 = now();
+	ok &= fs && shuffle_prove(out, pf, in, tau, &pk);
+	const double tp = now() - t0;
+	ok &= io_close_words(fs, 1);
+	shuffle_proof_size(&sz, pf);
+	shuffle_proof_free(pf);
+	printf("mix server: %d ballots, shuffle and prove %.0f s (%.3f s per ballot), "
+			"proof %zu bytes (%.0f per ballot)%s\n", tau, tp, tp / tau, sz.total,
+			(double) sz.total / tau, ok ? "" : ", A STEP FAILED");
+	path(p, sizeof(p), "mix-1.bin");
+	ok &= io_write_cts(p, out, tau);
+	if (vf && ok) {
+		path(p, sizeof(p), "shuffle-1.bin");
+		FILE *fv = io_open_words(p, shuffle_proof_words(tau));
+		pf = shuffle_proof_new_stream(tau, fv);
+		t0 = now();
+		const int v = fv && shuffle_proof_read(fv, pf) && shuffle_verify(out, pf, in, tau, &pk);
+		const double tv = now() - t0;
+		if (fv) io_close_words(fv, 1);
+		shuffle_proof_free(pf);
+		printf("mix server: verify %.0f s (%.3f s per ballot), %s\n", tv, tv / tau,
+				v ? "the proof verifies" : "PROOF REJECTED");
+		ok &= v;
+	}
+	for (int k = 0; k < tau; k++) {
+		bgv_ct_clear(&in[k]);
+		bgv_ct_clear(&out[k]);
+	}
+	free(in);
+	free(out);
+	ring_clear(m);
 	bgv_rand_clear(&e);
 	bgv_pk_clear(&pk);
 	status = !ok;
@@ -495,6 +582,18 @@ int main(int argc, char *argv[]) {
 		ring_finish();
 		return status;
 	}
+	if (argc >= 4 && strcmp(argv[1], "mix") == 0) {
+		dir = argv[2];
+		tau = atoi(argv[3]);
+		if (tau <= 0 || tau % SHUFFLE_W != 0) {
+			fprintf(stderr, "e2e: tau must be a positive multiple of %d\n", SHUFFLE_W);
+			return 1;
+		}
+		ring_setup();
+		shuffle_run_big_stack(mixonly, NULL);
+		ring_finish();
+		return status;
+	}
 	if (argc >= 5 && strcmp(argv[1], "verify") == 0) {
 		dir = argv[2];
 		tau = atoi(argv[3]);
@@ -529,7 +628,7 @@ int main(int argc, char *argv[]) {
 		return r;
 	}
 	fprintf(stderr, "usage: %s cast <dir> <tau> <election id> [candidates] | "
-			"verify <dir> <tau> <election id> | "
+			"verify <dir> <tau> <election id> | mix <dir> <tau> | "
 			"check <dir> [tally file] [decryption proofs] [candidates]\n", argv[0]);
 	return 1;
 }
