@@ -27,14 +27,22 @@
 #include <flint/nmod.h>
 
 #include "lazer.h"
+/* Another parameter set can be selected with -DBALLOT_PARAMS_H=...
+ * -DPARAMS=... (for experiments). */
+#ifndef BALLOT_PARAMS_H
 #include "../params/ballot-n256.h"
+#else
+#include BALLOT_PARAMS_H
+#endif
 
 #include "ballot.h"
 #include "lnp_iso.h"
 #include "randombytes.h"
 #include "io.h"
 
+#ifndef PARAMS
 #define PARAMS 	ballot_n256_params
+#endif
 /* s1 slots, in proof-ring elements */
 #define S_MP 	0
 #define S_MM 	KISO
