@@ -179,28 +179,37 @@ static void *cast(void *arg) {
 	path(p, sizeof(p), "ballots.bin");
 	ok &= io_write_cts(p, ballots, tau);
 
-	/* mix servers, each verified before the next */
-	shuffle_proof_t *pf = shuffle_proof_new(tau);
+	/* mix servers, each verified before the next; the proofs are streamed
+	 * to and from their files, so that memory holds only the commitments
+	 * and the v_j, besides the ciphertexts */
 	shuffle_size_t sz = { 0 };
 	for (int s = 0; s < XI1; s++) {
-		t0 = now();
-		ok &= shuffle_prove(out, pf, ballots, tau, &pk);
-		double tp = now() - t0;
-		t0 = now();
-		int v = shuffle_verify(out, pf, ballots, tau, &pk);
-		double tv = now() - t0;
-		ok &= v;
-		t_sp += tp;
-		t_sv += tv;
-		shuffle_proof_size(&sz, pf);
-		/* the board publishes the output and the proof */
-		snprintf(name, sizeof(name), "mix-%d.bin", s + 1);
-		path(p, sizeof(p), name);
-		ok &= io_write_cts(p, out, tau);
 		snprintf(name, sizeof(name), "shuffle-%d.bin", s + 1);
 		path(p, sizeof(p), name);
 		FILE *fs = io_create_words(p, shuffle_proof_words(tau));
-		ok &= io_close_words(fs, fs && shuffle_proof_write(fs, pf));
+		ok &= fs != NULL;
+		shuffle_proof_t *pf = shuffle_proof_new_stream(tau, fs);
+		t0 = now();
+		ok &= fs && shuffle_prove(out, pf, ballots, tau, &pk);
+		double tp = now() - t0;
+		ok &= io_close_words(fs, 1);
+		shuffle_proof_size(&sz, pf);
+		shuffle_proof_free(pf);
+		/* the board checks the proof as published */
+		FILE *fv = io_open_words(p, shuffle_proof_words(tau));
+		pf = shuffle_proof_new_stream(tau, fv);
+		t0 = now();
+		int v = fv && shuffle_proof_read(fv, pf) && shuffle_verify(out, pf, ballots, tau, &pk);
+		double tv = now() - t0;
+		if (fv) io_close_words(fv, 1);
+		shuffle_proof_free(pf);
+		ok &= v;
+		t_sp += tp;
+		t_sv += tv;
+		/* the board publishes the output */
+		snprintf(name, sizeof(name), "mix-%d.bin", s + 1);
+		path(p, sizeof(p), name);
+		ok &= io_write_cts(p, out, tau);
 		printf("mix server %d: shuffle and prove %.2f s, verify %.2f s, %s; "
 				"proof %zu bytes (%.0f per ballot)\n", s + 1, tp, tv,
 				v ? "verifies" : "PROOF REJECTED", sz.total,
@@ -209,7 +218,6 @@ static void *cast(void *arg) {
 		ballots = out;
 		out = t;
 	}
-	shuffle_proof_free(pf);
 	printf("mix-net: %d servers, per ballot and server: prove %.3f s, verify "
 			"%.3f s, proof %.0f bytes plus the output ciphertext\n", XI1,
 			t_sp / (XI1 * tau), t_sv / (XI1 * tau), (double) sz.total / tau);
@@ -303,12 +311,14 @@ static void *verify(void *arg) {
 		snprintf(name, sizeof(name), "mix-%d.bin", s + 1);
 		path(p, sizeof(p), name);
 		ok = io_read_cts(p, &out, &nout) && nout == tau;
-		shuffle_proof_t *pf = shuffle_proof_new(tau);
 		snprintf(name, sizeof(name), "shuffle-%d.bin", s + 1);
 		path(p, sizeof(p), name);
 		FILE *f = ok ? io_open_words(p, shuffle_proof_words(tau)) : NULL;
-		const int rd = io_close_words(f, f && shuffle_proof_read(f, pf));
+		/* streamed: the responses are read batch by batch while verifying */
+		shuffle_proof_t *pf = shuffle_proof_new_stream(tau, f);
+		const int rd = f && shuffle_proof_read(f, pf);
 		const int v = ok && rd && shuffle_verify(out, pf, in, tau, &pk);
+		io_close_words(f, 1);
 		printf("board: mix server %d: %s\n", s + 1, !ok || !rd
 				? "OUTPUT OR PROOF MISSING OR MALFORMED" : v ? "shuffle proof verifies"
 				: "SHUFFLE PROOF REJECTED");

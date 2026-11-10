@@ -55,10 +55,18 @@ void shuffle_run_big_stack(void *(*f)(void *), void *arg);
 
 /* Allocate and free a proof for tau ciphertexts, tau a multiple of W. */
 shuffle_proof_t *shuffle_proof_new(int tau);
+/* The same, streamed through f, so that memory holds only the commitments,
+ * the v_j and one batch's responses: shuffle_prove writes the whole proof to
+ * f (created with io_create_words and shuffle_proof_words(tau) words) as it
+ * goes; for verifying, shuffle_proof_read(f, pf) reads the commitments and
+ * the v_j and shuffle_verify reads each batch's responses from f in turn
+ * (opened with io_open_words). shuffle_proof_write does not apply. */
+shuffle_proof_t *shuffle_proof_new_stream(int tau, FILE *f);
 void shuffle_proof_free(shuffle_proof_t *pf);
 
 /* Shuffle in[0..tau-1] into out[0..tau-1] under pk, with a fresh random
- * permutation and re-encryption randomness, and prove it. Returns 1. */
+ * permutation and re-encryption randomness, and prove it. Returns 1, or 0
+ * if writing a streamed proof failed. */
 int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 		int tau, const bgv_pk_t *pk);
 

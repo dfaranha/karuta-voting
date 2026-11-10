@@ -101,6 +101,9 @@ struct shuffle_proof_s {
 	int tau, nb;
 	/* Per batch b, the elements of part X start at X + b N_X DEG. */
 	int64_t *tA1, *tB, *h, *z1, *z21, *hint, *z3, *z4, *c;
+	/* Streamed (shuffle_proof_new_stream): the responses h .. c of one batch
+	 * at a time, written to or read from rf by the prover and verifier. */
+	FILE *rf;
 	/* v_0 .. v_tau; v_1 .. v_(tau-1) are published, the ends are +-beta. */
 	nmod_poly_t *v;
 };
@@ -174,26 +177,28 @@ static void batch_free(lnp_batch_t *lb) {
 /* Batch b of a proof into LaZer polynomials (for verification), and the
  * LNP proof of batch b, with its final t_B, out of them (after proving). */
 static void batch_get(lnp_batch_t *lb, const shuffle_proof_t *pf, int b) {
+	const int r = pf->rf ? 0 : b;	/* the responses' block */
 	unpack(lb->tA1, blk(pf->tA1, b, N_TA), N_TA);
 	unpack(lb->tB, blk(pf->tB, b, N_TB), N_TB);
-	unpack(lb->h, blk(pf->h, b, N_H), N_H);
-	unpack(lb->z1, blk(pf->z1, b, N_Z1), N_Z1);
-	unpack(lb->z21, blk(pf->z21, b, N_Z21), N_Z21);
-	unpack(lb->hint, blk(pf->hint, b, N_TA), N_TA);
-	unpack(lb->z3, blk(pf->z3, b, N_Z34), N_Z34);
-	unpack(lb->z4, blk(pf->z4, b, N_Z34), N_Z34);
-	poly_set_coeffvec_i64(lb->c, blk(pf->c, b, 1));
+	unpack(lb->h, blk(pf->h, r, N_H), N_H);
+	unpack(lb->z1, blk(pf->z1, r, N_Z1), N_Z1);
+	unpack(lb->z21, blk(pf->z21, r, N_Z21), N_Z21);
+	unpack(lb->hint, blk(pf->hint, r, N_TA), N_TA);
+	unpack(lb->z3, blk(pf->z3, r, N_Z34), N_Z34);
+	unpack(lb->z4, blk(pf->z4, r, N_Z34), N_Z34);
+	poly_set_coeffvec_i64(lb->c, blk(pf->c, r, 1));
 }
 
 static void batch_put(shuffle_proof_t *pf, int b, lnp_batch_t *lb) {
+	const int r = pf->rf ? 0 : b;
 	pack(blk(pf->tB, b, N_TB), lb->tB, N_TB);
-	pack(blk(pf->h, b, N_H), lb->h, N_H);
-	pack(blk(pf->z1, b, N_Z1), lb->z1, N_Z1);
-	pack(blk(pf->z21, b, N_Z21), lb->z21, N_Z21);
-	pack(blk(pf->hint, b, N_TA), lb->hint, N_TA);
-	pack(blk(pf->z3, b, N_Z34), lb->z3, N_Z34);
-	pack(blk(pf->z4, b, N_Z34), lb->z4, N_Z34);
-	poly_get_coeffvec_i64(blk(pf->c, b, 1), lb->c);
+	pack(blk(pf->h, r, N_H), lb->h, N_H);
+	pack(blk(pf->z1, r, N_Z1), lb->z1, N_Z1);
+	pack(blk(pf->z21, r, N_Z21), lb->z21, N_Z21);
+	pack(blk(pf->hint, r, N_TA), lb->hint, N_TA);
+	pack(blk(pf->z3, r, N_Z34), lb->z3, N_Z34);
+	pack(blk(pf->z4, r, N_Z34), lb->z4, N_Z34);
+	poly_get_coeffvec_i64(blk(pf->c, r, 1), lb->c);
 }
 
 /*----------------------------------------------------------------------------*/
@@ -490,26 +495,36 @@ void shuffle_run_big_stack(void *(*f)(void *), void *arg) {
 	pthread_attr_destroy(&at);
 }
 
-shuffle_proof_t *shuffle_proof_new(int tau) {
+static shuffle_proof_t *proof_new(int tau, FILE *rf) {
 	shuffle_proof_t *pf = calloc(1, sizeof(*pf));
 	const size_t nb = (size_t) (tau / SHUFFLE_W), e = sizeof(int64_t) * DEG;
+	const size_t nr = rf ? 1 : nb;	/* batches of responses held */
 
 	pf->tau = tau;
 	pf->nb = (int) nb;
+	pf->rf = rf;
 	pf->tA1 = calloc(nb * N_TA, e);
 	pf->tB = calloc(nb * N_TB, e);
-	pf->h = calloc(nb * N_H, e);
-	pf->z1 = calloc(nb * N_Z1, e);
-	pf->z21 = calloc(nb * N_Z21, e);
-	pf->hint = calloc(nb * N_TA, e);
-	pf->z3 = calloc(nb * N_Z34, e);
-	pf->z4 = calloc(nb * N_Z34, e);
-	pf->c = calloc(nb, e);
+	pf->h = calloc(nr * N_H, e);
+	pf->z1 = calloc(nr * N_Z1, e);
+	pf->z21 = calloc(nr * N_Z21, e);
+	pf->hint = calloc(nr * N_TA, e);
+	pf->z3 = calloc(nr * N_Z34, e);
+	pf->z4 = calloc(nr * N_Z34, e);
+	pf->c = calloc(nr, e);
 	pf->v = malloc((tau + 1) * sizeof(nmod_poly_t));
 	for (int j = 0; j <= tau; j++) {
 		ring_init(pf->v[j]);
 	}
 	return pf;
+}
+
+shuffle_proof_t *shuffle_proof_new(int tau) {
+	return proof_new(tau, NULL);
+}
+
+shuffle_proof_t *shuffle_proof_new_stream(int tau, FILE *f) {
+	return proof_new(tau, f);
 }
 
 void shuffle_proof_free(shuffle_proof_t *pf) {
@@ -529,15 +544,27 @@ void shuffle_proof_free(shuffle_proof_t *pf) {
 	free(pf);
 }
 
-/* The proof as words: per part, every batch's elements (DEG coefficients
- * each, centred mod q), then v_1 .. v_(tau-1) (N coefficients each, in
- * [0, q)). */
+/* The proof as words: t_A1 and the first l rows of t_B (those holding D) of
+ * every batch, then v_1 .. v_(tau-1) (N coefficients each, in [0, q)), then
+ * per batch the rest of t_B (the rows LaZer's prover adds) and its
+ * responses h, z_1, z_21, hint, z_3, z_4 and c; LNP elements as DEG
+ * coefficients each, centred mod q. What the challenges hash comes first,
+ * so that the rest can be written and read one batch at a time. */
+#define N_TBL 	(PARAMS->tbox->l)
 #define N_LNP 	(2 * N_TA + N_TB + N_H + N_Z1 + N_Z21 + 2 * N_Z34 + 1)
 
-static void parts(const shuffle_proof_t *pf, int64_t *p[9], unsigned n[9]) {
-	const unsigned m[9] = { N_TA, N_TB, N_H, N_Z1, N_Z21, N_TA, N_Z34, N_Z34, 1 };
-	p[0] = pf->tA1; p[1] = pf->tB; p[2] = pf->h; p[3] = pf->z1; p[4] = pf->z21;
-	p[5] = pf->hint; p[6] = pf->z3; p[7] = pf->z4; p[8] = pf->c;
+/* Batch b's part after the v_j: the rest of its t_B, then its responses,
+ * held at block r. */
+#define N_RESP 	8
+static void resp_parts(const shuffle_proof_t *pf, int b, int r,
+		int64_t *p[N_RESP], unsigned n[N_RESP]) {
+	const unsigned m[N_RESP] = { N_TB - N_TBL, N_H, N_Z1, N_Z21, N_TA, N_Z34,
+		N_Z34, 1 };
+	p[0] = blk(pf->tB, b, N_TB) + (size_t) N_TBL * DEG;
+	p[1] = blk(pf->h, r, N_H); p[2] = blk(pf->z1, r, N_Z1);
+	p[3] = blk(pf->z21, r, N_Z21); p[4] = blk(pf->hint, r, N_TA);
+	p[5] = blk(pf->z3, r, N_Z34); p[6] = blk(pf->z4, r, N_Z34);
+	p[7] = blk(pf->c, r, 1);
 	memcpy(n, m, sizeof(m));
 }
 
@@ -545,25 +572,66 @@ uint64_t shuffle_proof_words(int tau) {
 	return (uint64_t) (tau / SHUFFLE_W) * N_LNP * DEG + (uint64_t) (tau - 1) * RING_N;
 }
 
-int shuffle_proof_write(FILE *f, const shuffle_proof_t *pf) {
+/* len words of p, centred mod q */
+static int put_centred(FILE *f, const int64_t *p, size_t len) {
 	const int64_t h = (int64_t) (RING_Q / 2);
-	unsigned n[9];
-	int64_t *p[9];
 	int64_t buf[RING_N];
 	int ok = 1;
 
-	parts(pf, p, n);
-	for (int k = 0; k < 9 && ok; k++) {
-		const size_t len = (size_t) pf->nb * n[k] * DEG;
-		for (size_t i = 0; i < len && ok; i += RING_N) {
-			const size_t m = len - i < RING_N ? len - i : RING_N;
-			for (size_t j = 0; j < m; j++) {
-				int64_t x = p[k][i + j] % (int64_t) RING_Q;
-				x += x > h ? -(int64_t) RING_Q : x < -h ? (int64_t) RING_Q : 0;
-				buf[j] = x;
-			}
-			ok = io_put_words(f, buf, m);
+	for (size_t i = 0; i < len && ok; i += RING_N) {
+		const size_t m = len - i < RING_N ? len - i : RING_N;
+		for (size_t j = 0; j < m; j++) {
+			int64_t x = p[i + j] % (int64_t) RING_Q;
+			x += x > h ? -(int64_t) RING_Q : x < -h ? (int64_t) RING_Q : 0;
+			buf[j] = x;
 		}
+		ok = io_put_words(f, buf, m);
+	}
+	return ok;
+}
+
+/* len words into p, each centred mod q */
+static int get_centred(FILE *f, int64_t *p, size_t len) {
+	const int64_t h = (int64_t) (RING_Q / 2);
+	int ok = io_get_words(f, p, len);
+
+	for (size_t i = 0; i < len && ok; i++) {
+		ok = p[i] >= -h && p[i] <= h;
+	}
+	return ok;
+}
+
+static int put_resp(FILE *f, const shuffle_proof_t *pf, int b, int r) {
+	int64_t *p[N_RESP];
+	unsigned n[N_RESP];
+	int ok = 1;
+
+	resp_parts(pf, b, r, p, n);
+	for (int k = 0; k < N_RESP && ok; k++) {
+		ok = put_centred(f, p[k], (size_t) n[k] * DEG);
+	}
+	return ok;
+}
+
+static int get_resp(FILE *f, shuffle_proof_t *pf, int b, int r) {
+	int64_t *p[N_RESP];
+	unsigned n[N_RESP];
+	int ok = 1;
+
+	resp_parts(pf, b, r, p, n);
+	for (int k = 0; k < N_RESP && ok; k++) {
+		ok = get_centred(f, p[k], (size_t) n[k] * DEG);
+	}
+	return ok;
+}
+
+/* The commitments, as hashed, and the v_j. */
+static int put_head(FILE *f, const shuffle_proof_t *pf) {
+	int64_t buf[RING_N];
+	int ok = put_centred(f, pf->tA1, (size_t) pf->nb * N_TA * DEG);
+
+	for (int b = 0; b < pf->nb && ok; b++) {
+		ok = put_centred(f, blk(pf->tB, b, N_TB), (size_t) N_TBL * DEG);
 	}
 	for (int j = 1; j < pf->tau && ok; j++) {
 		for (slong i = 0; i < RING_N; i++) {
@@ -574,20 +642,12 @@ int shuffle_proof_write(FILE *f, const shuffle_proof_t *pf) {
 	return ok;
 }
 
-int shuffle_proof_read(FILE *f, shuffle_proof_t *pf) {
-	const int64_t h = (int64_t) (RING_Q / 2);
-	unsigned n[9];
-	int64_t *p[9];
+static int get_head(FILE *f, shuffle_proof_t *pf) {
 	int64_t buf[RING_N];
-	int ok = 1;
+	int ok = get_centred(f, pf->tA1, (size_t) pf->nb * N_TA * DEG);
 
-	parts(pf, p, n);
-	for (int k = 0; k < 9 && ok; k++) {
-		const size_t len = (size_t) pf->nb * n[k] * DEG;
-		ok = io_get_words(f, p[k], len);
-		for (size_t i = 0; i < len && ok; i++) {
-			ok = p[k][i] >= -h && p[k][i] <= h;
-		}
+	for (int b = 0; b < pf->nb && ok; b++) {
+		ok = get_centred(f, blk(pf->tB, b, N_TB), (size_t) N_TBL * DEG);
 	}
 	for (int j = 1; j < pf->tau && ok; j++) {
 		ok = io_get_words(f, buf, RING_N);
@@ -596,6 +656,25 @@ int shuffle_proof_read(FILE *f, shuffle_proof_t *pf) {
 			ok = buf[i] >= 0 && (uint64_t) buf[i] < RING_Q;
 			nmod_poly_set_coeff_ui(pf->v[j], i, (ulong) buf[i]);
 		}
+	}
+	return ok;
+}
+
+int shuffle_proof_write(FILE *f, const shuffle_proof_t *pf) {
+	int ok = !pf->rf && put_head(f, pf);
+
+	for (int b = 0; b < pf->nb && ok; b++) {
+		ok = put_resp(f, pf, b, b);
+	}
+	return ok;
+}
+
+int shuffle_proof_read(FILE *f, shuffle_proof_t *pf) {
+	int ok = get_head(f, pf);
+
+	/* streamed: the verifier reads the responses batch by batch */
+	for (int b = 0; b < pf->nb && ok && !pf->rf; b++) {
+		ok = get_resp(f, pf, b, b);
 	}
 	return ok;
 }
@@ -704,8 +783,18 @@ static void chal_clear(chal_t *ch, int tau) {
 /* The witness of batch b, rebuilt each time it is needed rather than kept for
  * every batch: s1 = (g~_i || e_i) for its messages and the slack, s2 from its
  * seed, and m = (D_i) of the batch, or 0 if D is NULL. */
+/* The re-encryption randomness e_i, from its seed: the prover keeps 32
+ * bytes per ciphertext instead of e_i itself, which is (2k + 1) elements of
+ * R_q, and regenerates it where needed. */
+static void rand_from_seed(bgv_rand_t *e, const uint8_t seed[32]) {
+	prg_t prg;
+	prg_setseed(&prg, seed);
+	bgv_rand_sample(e, &prg);
+	explicit_bzero(&prg, sizeof(prg));
+}
+
 static void batch_witness(lnp_batch_t *lb, int b, const int *perm,
-		const bgv_rand_t *e, const uint8_t seed[32], nmod_poly_t *D) {
+		const uint8_t (*eseed)[32], const uint8_t seed[32], nmod_poly_t *D) {
 	const abdlop_params_struct *tbox = PARAMS->tbox;
 	polyring_srcptr Rq = ring_p();
 	const unsigned m1 = tbox->m1 - PARAMS->Z;
@@ -713,20 +802,25 @@ static void batch_witness(lnp_batch_t *lb, int b, const int *perm,
 	INT_T(hi, Rq->q->nlimbs);
 	nmod_poly_t g;
 
+	bgv_rand_t e;
+
 	ring_init(g);
+	bgv_rand_init(&e);
 	polyvec_set_zero(lb->s1);
 	polyvec_set_zero(lb->m);
 	for (int w = 0; w < SHUFFLE_W; w++) {
 		int i = b * SHUFFLE_W + w;
 		index_poly(g, perm[i] + 1);
 		to_comps(lb->s1, w * S1_MSG, g);
+		rand_from_seed(&e, eseed[i]);
 		for (int k = 0; k < NRAND; k++) {
-			to_comps(lb->s1, w * S1_MSG + KISO + KISO * k, rand_elem(&e[i], k));
+			to_comps(lb->s1, w * S1_MSG + KISO + KISO * k, rand_elem(&e, k));
 		}
 		if (D != NULL) {
 			to_comps(lb->m, w * KISO, D[i]);
 		}
 	}
+	bgv_rand_clear(&e);
 	/* slack: the binary expansion of B_e^2 - ||e_i||^2 */
 	for (unsigned z = 0; z < PARAMS->Z; z++) {
 		INT_T(l2sqr, 2 * Rq->q->nlimbs);
@@ -749,7 +843,10 @@ int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 	const abdlop_params_struct *tbox = PARAMS->tbox;
 	const int nb = tau / SHUFFLE_W;
 	int *perm = malloc(tau * sizeof(int));
-	bgv_rand_t *e = malloc(tau * sizeof(bgv_rand_t));
+	/* e_i is kept as its seed (rand_from_seed) */
+	uint8_t (*eseed)[32] = malloc(tau * sizeof(*eseed));
+	bgv_rand_t e;
+	int ok = 1;
 	/* per batch: the seed of s2, and t_A2 between commitment and proof */
 	uint8_t (*s2seed)[32] = malloc(nb * sizeof(*s2seed));
 	int64_t *tA2 = malloc((size_t) nb * N_TA * DEG * sizeof(int64_t));
@@ -782,10 +879,11 @@ int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 		int x = perm[i]; perm[i] = perm[j]; perm[j] = x;
 	}
 	/* Re-encrypt and permute. */
+	bgv_rand_init(&e);
 	for (int i = 0; i < tau; i++) {
-		bgv_rand_init(&e[i]);
-		bgv_rand_sample(&e[i], NULL);
-		bgv_reencrypt(&out[i], &in[perm[i]], pk, &e[i]);
+		randombytes(eseed[i], sizeof(eseed[i]));
+		rand_from_seed(&e, eseed[i]);
+		bgv_reencrypt(&out[i], &in[perm[i]], pk, &e);
 	}
 
 	T_LAP(T_REENC);
@@ -793,7 +891,7 @@ int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 	for (int b = 0; b < nb; b++) {
 		batch_alloc(&lb);
 		randombytes(s2seed[b], sizeof(s2seed[b]));
-		batch_witness(&lb, b, perm, e, s2seed[b], NULL);
+		batch_witness(&lb, b, perm, (const uint8_t (*)[32]) eseed, s2seed[b], NULL);
 		abdlop_commit(lb.tA1, lb.tA2, lb.tB, lb.s1, lb.m, lb.s2, A1,
 				A2prime, Bprime, tbox);
 		pack(blk(pf->tA1, b, N_TA), lb.tA1, N_TA);
@@ -810,8 +908,9 @@ int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 		ring_init(Mhat[i]);
 		/* M^_i = <h, c^_i - Enc(0; e_i)> + g~_i rho1 - rho2 = M_perm(i) */
 		collapse(Mhat[i], ch.h, &out[i]);
+		rand_from_seed(&e, eseed[i]);
 		for (int k = 0; k < NRAND; k++) {
-			ring_mul(t, ch.gam[k], rand_elem(&e[i], k));
+			ring_mul(t, ch.gam[k], rand_elem(&e, k));
 			nmod_poly_sub(Mhat[i], Mhat[i], t);
 		}
 		index_poly(g, perm[i] + 1);
@@ -838,7 +937,7 @@ int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 	/* t_B: recommit with m = (D_i) of the batch; t_A is unchanged. */
 	for (int b = 0; b < nb; b++) {
 		batch_alloc(&lb);
-		batch_witness(&lb, b, perm, e, s2seed[b], D);
+		batch_witness(&lb, b, perm, (const uint8_t (*)[32]) eseed, s2seed[b], D);
 		abdlop_commit(lb.tA1, lb.tA2, lb.tB, lb.s1, lb.m, lb.s2, A1,
 				A2prime, Bprime, tbox);
 		pack(blk(pf->tB, b, N_TB), lb.tB, N_TB);
@@ -869,15 +968,17 @@ int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 
 	T_LAP(T_V);
 	hash_H2(H2, H1, pf);
+	/* streamed: the commitments and the v_j are final, so they go out first */
+	if (pf->rf) ok = put_head(pf->rf, pf);
 	/* One LNP proof per batch. */
-	for (int b = 0; b < nb; b++) {
+	for (int b = 0; b < nb && ok; b++) {
 		batch_stmt_t st;
 		uint8_t Hb[32];
 
 		stmt_init(&st);
 		stmt_build(&st, b, pf->v, ch.M, ch.gam, ch.rho1, ch.rho2, ch.h, out);
 		batch_alloc(&lb);
-		batch_witness(&lb, b, perm, e, s2seed[b], D);
+		batch_witness(&lb, b, perm, (const uint8_t (*)[32]) eseed, s2seed[b], D);
 		unpack(lb.tA2, blk(tA2, b, N_TA), N_TA);
 		unpack(lb.tB, blk(pf->tB, b, N_TB), N_TB);
 		T_LAP(T_STMT);
@@ -889,12 +990,14 @@ int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 				st.v, st.Ps, NULL, NULL, st.Ds, NULL, NULL, seed, PARAMS);
 		T_LAP(T_LNP_PROVE);
 		batch_put(pf, b, &lb);
+		if (pf->rf) ok = put_resp(pf->rf, pf, b, 0);
 		batch_free(&lb);
 		stmt_clear(&st);
 	}
 
+	bgv_rand_clear(&e);
+	explicit_bzero(eseed, tau * sizeof(*eseed));
 	for (int i = 0; i < tau; i++) {
-		bgv_rand_clear(&e[i]);
 		ring_clear(Mhat[i]);
 		ring_clear(D[i]);
 	}
@@ -907,13 +1010,13 @@ int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 	ring_clear(inv);
 	chal_clear(&ch, tau);
 	free(perm);
-	free(e);
+	free(eseed);
 	free(s2seed);
 	free(tA2);
 	free(Mhat);
 	free(theta);
 	free(D);
-	return 1;
+	return ok;
 }
 
 int shuffle_verify(const bgv_ct_t *out, const shuffle_proof_t *pf,
@@ -949,6 +1052,12 @@ int shuffle_verify(const bgv_ct_t *out, const shuffle_proof_t *pf,
 
 		stmt_init(&st);
 		stmt_build(&st, b, pf->v, ch.M, ch.gam, ch.rho1, ch.rho2, ch.h, out);
+		/* streamed: this batch's responses, from the file */
+		if (pf->rf && !get_resp(pf->rf, (shuffle_proof_t *) pf, b, 0)) {
+			ok = 0;
+			stmt_clear(&st);
+			break;
+		}
 		batch_alloc(&lb);
 		batch_get(&lb, pf, b);
 		T_LAP(T_V_STMT);
