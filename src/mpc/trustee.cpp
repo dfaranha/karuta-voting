@@ -1343,29 +1343,33 @@ int main(int argc, char *argv[]) {
 	/*------------------------------------------------------------------------*/
 	/* Conversion pairs (offline) and decryption by Pi*_ModConv (online)      */
 	/*------------------------------------------------------------------------*/
-	bgv_ct_t *cts = NULL;	/* decrypt: the mixed ballots */
+	/* decrypt: the mixed ballots, read one at a time, so that memory does not
+	 * grow with their number */
+	FILE *fct = NULL;
 	int ncts = 0;
-	if (decrypt && !io_read_cts((dir + "/mixed.bin").c_str(), &cts, &ncts)) {
+	if (decrypt && (fct = io_open_cts((dir + "/mixed.bin").c_str(), &ncts)) == NULL) {
 		fprintf(stderr, "trustee %d: cannot read %s/mixed.bin\n", me, dir.c_str());
 		return 1;
 	}
 	/* ciphertexts to decrypt */
 	const int NCT = decrypt ? ncts : argc > 4 ? (int) parse_num("the number of ciphertexts",
 			argv[4], 1, 1L << 24) : 4;
-	std::vector<nmod_poly_struct> tally(NCT);
 	bgv_bounds_t bnd;
 	bgv_bounds(&bnd, XI1);
 
 	auto t1 = Clock::now();
 	std::vector<SShare> rq, d0;
-	size_t proposed = 0;
-	/* one extra set of N pairs covers the rare retries */
-	/* KARUTA_PAIRS: ciphertexts' worth to make up front (default one spare);
-	 * modconv makes more if they run out */
-	const size_t pairs_ct = env_num("KARUTA_PAIRS", NCT + 1, 0, 1L << 24);
-	gen_pairs(mpc, pairs_ct * RING_N, rq, d0, proposed);
-	mpc.check();
-	double t_pairs = ms_since(t1);
+	size_t proposed = 0, npairs = 0;
+	/* Conversion pairs are input-independent, made in windows of
+	 * KARUTA_PAIRS ciphertexts (default 256, rounded up to whole batches)
+	 * just before the ciphertexts that use them, so that memory does not
+	 * grow with the election: each window's pairs, plus one spare
+	 * ciphertext's worth that covers the rare retries (modconv makes more
+	 * if they run out). KARUTA_PAIRS >= the number of ciphertexts makes
+	 * them all up front. */
+	const int pairs_env = (int) env_num("KARUTA_PAIRS", 256, 1, 1L << 24);
+	const int pairs_win = (pairs_env + TS_WD - 1) / TS_WD * TS_WD;
+	double t_pairs = 0;
 
 	bgv_ct_t ct;
 	bgv_rand_t e;
@@ -1408,11 +1412,17 @@ int main(int argc, char *argv[]) {
 	double t_ahead = 0;
 	int spills = 0, nbatches = 0;
 	/* the decryption proofs, published next to the plaintexts */
-	FILE *fdp = NULL;
-	int dpok = 1;
+	FILE *fdp = NULL, *ftl = NULL;
+	int dpok = 1, tlok = 1;
+	/* the plaintexts, written as they come to a temporary file that becomes
+	 * the tally only if every decryption proof verified */
+	const std::string tf = dir + "/tally-P" + std::to_string(me) + ".bin";
+	const std::string tf_tmp = tf + ".part";
 	if (decrypt) {
 		/* no tally from an earlier run may outlive a failed one */
-		unlink((dir + "/tally-P" + std::to_string(me) + ".bin").c_str());
+		unlink(tf.c_str());
+		ftl = io_create_polys(tf_tmp.c_str(), NCT);
+		tlok = ftl != NULL;
 		uint64_t words = 0;
 		for (int k = 0; k < NCT; k += TS_WD) words += tshort_proof_words(std::min(TS_WD, NCT - k));
 		const std::string df = dir + "/dproofs-P" + std::to_string(me) + ".bin";
@@ -1434,6 +1444,28 @@ int main(int argc, char *argv[]) {
 	int nb = 0;
 	double p0 = 0, m0 = 0, pm0 = 0;	/* preprocessing counters at a batch's start */
 	for (int k = 0; k < NCT; k++) {
+		if (k % pairs_win == 0) {
+			/* before the window's material for Pi_TShort, which pairs must
+			 * not consume */
+			const size_t want = (size_t) (std::min(pairs_win, NCT - k) + 1) * RING_N;
+			auto tp = Clock::now();
+			rq.erase(rq.begin(), rq.begin() + pos);
+			d0.erase(d0.begin(), d0.begin() + pos);
+			pos = 0;
+			if (rq.size() < want) {
+				std::vector<SShare> mrq, md0;
+				size_t prop;
+				gen_pairs(mpc, want - rq.size(), mrq, md0, prop);
+				proposed += prop;
+				npairs += mrq.size();
+				rq.insert(rq.end(), mrq.begin(), mrq.end());
+				d0.insert(d0.end(), md0.begin(), md0.end());
+				mpc.check();
+			}
+			rq.shrink_to_fit();
+			d0.shrink_to_fit();
+			t_pairs += ms_since(tp);
+		}
 		if (ahead > 0 && k % ahead == 0) {
 			const int kw = std::min(ahead, NCT - k);
 			/* attempts for the batches among the next kw ciphertexts: the mean
@@ -1450,8 +1482,11 @@ int main(int argc, char *argv[]) {
 			t_ahead += ms_since(ta);
 		}
 		if (decrypt) {
-			for (int j = 0; j < BGV_K; j++) nmod_poly_set(ct.c1[j], cts[k].c1[j]);
-			nmod_poly_set(ct.c2, cts[k].c2);
+			if (!io_get_ct(fct, &ct)) {
+				fprintf(stderr, "trustee %d: cannot read ciphertext %d of %s/mixed.bin\n",
+						me, k, dir.c_str());
+				return 1;
+			}
 		} else {
 			/* a public test ballot, re-encrypted XI1 times as by the mix-net */
 			ring_sample_cbd1(m, &prg);
@@ -1483,8 +1518,7 @@ int main(int argc, char *argv[]) {
 		attempts += modconv(mpc, xsh, rq, d0, pos, bnd.bdec, xp);
 		t_online += ms_since(t2);
 		if (!decrypt) ok &= nmod_poly_equal(xp, m);
-		ring_init(&tally[k]);
-		nmod_poly_set(&tally[k], xp);
+		if (ftl) tlok = tlok && io_put_poly(ftl, xp);
 
 		/* the ciphertext joins the batch, with [E] = ([x_q] - x_p) / p */
 		for (int j = 0; j < BGV_K; j++) nmod_poly_set(bct[nb].c1[j], ct.c1[j]);
@@ -1565,18 +1599,21 @@ int main(int argc, char *argv[]) {
 		ring_clear(&bxp[b]);
 	}
 	mpc.check();
-	if (decrypt) dpok = io_close_words(fdp, dpok);
+	if (decrypt) {
+		dpok = io_close_words(fdp, dpok);
+		tlok = io_close_words(ftl, tlok);
+		io_close_words(fct, 1);
+	}
 	if (decrypt && !(vok && !vbad && dpok)) {
 		fprintf(stderr, "a decryption proof failed or was not written: no "
 				"tally written\n");
+		unlink(tf_tmp.c_str());
 		ok = 0;
 	} else if (decrypt) {
-		/* every trustee writes the plaintexts, in the mixed order */
-		const std::string tf = dir + "/tally-P" + std::to_string(me) + ".bin";
-		ok = io_write_polys(tf.c_str(), tally.data(), NCT);
+		/* every trustee publishes the plaintexts, in the mixed order */
+		ok = tlok && rename(tf_tmp.c_str(), tf.c_str()) == 0;
+		if (!ok) unlink(tf_tmp.c_str());
 	}
-	for (auto& x : tally) ring_clear(&x);
-	if (cts) io_free_cts(cts, ncts);
 
 	{	/* every party reports, so a run can be read at any honest party */
 		printf("trustees: %d, threshold 1, q = %llu, MPC: %s\n", nparties,
@@ -1584,8 +1621,9 @@ int main(int argc, char *argv[]) {
 		if (!mpc.stats().empty()) printf("%s\n", mpc.stats().c_str());
 		if (!decrypt) printf("keygen: %.1f ms (shared bits %.1f ms), b opened\n",
 				t_keygen, t_bits);
-		printf("conversion pairs: %zu in %.1f ms (%zu proposed, %.3f ms per pair)\n",
-				rq.size(), t_pairs, proposed, t_pairs / rq.size());
+		printf("conversion pairs: %zu in %.1f ms (%zu proposed, %.3f ms per pair, made "
+				"in windows of %d ciphertexts)\n", npairs, t_pairs, proposed,
+				t_pairs / npairs, pairs_win);
 		printf("Pi*_ModConv: %d ciphertexts, %d attempts, %.2f ms online per "
 				"ciphertext, %s\n", NCT, attempts, t_online / NCT,
 				decrypt ? (ok ? "plaintexts written" : "WRITE FAILED")

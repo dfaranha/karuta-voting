@@ -42,11 +42,20 @@ int io_write_cts(const char *path, const bgv_ct_t *c, int n);
 /* Allocates and initialises *c; free with io_free_cts. */
 int io_read_cts(const char *path, bgv_ct_t **c, int *n);
 void io_free_cts(bgv_ct_t *c, int n);
+/* The same file, one ciphertext at a time (for batches too large to hold):
+ * io_open_cts checks the size and gives the count, io_get_ct reads the
+ * next ciphertext into an initialised c; close with io_close_words. */
+FILE *io_open_cts(const char *path, int *n);
+int io_get_ct(FILE *f, bgv_ct_t *c);
 
 int io_write_polys(const char *path, const nmod_poly_struct *a, int n);
 /* Allocates and initialises *a; free with io_free_polys. */
 int io_read_polys(const char *path, nmod_poly_struct **a, int *n);
 void io_free_polys(nmod_poly_struct *a, int n);
+/* Written one at a time: n polynomials must follow; close with
+ * io_close_words. */
+FILE *io_create_polys(const char *path, int n);
+int io_put_poly(FILE *f, const nmod_poly_t a);
 
 /* A trustee's key shares: written readable by its owner only (mode 0600,
  * also when the file existed), and wiped from memory when freed. */

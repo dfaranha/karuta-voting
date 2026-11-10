@@ -246,6 +246,21 @@ int io_read_cts(const char *path, bgv_ct_t **c, int *n) {
 	return ok;
 }
 
+FILE *io_open_cts(const char *path, int *n) {
+	uint32_t m;
+	FILE *f = open_read_sized(path, IO_CTS, &m, (uint64_t) (BGV_K + 1) * RING_N * 8);
+	*n = f != NULL ? (int) m : 0;
+	return f;
+}
+
+int io_get_ct(FILE *f, bgv_ct_t *c) {
+	int ok = 1;
+	for (int j = 0; j < BGV_K && ok; j++) {
+		ok = get_poly(f, c->c1[j]);
+	}
+	return ok && get_poly(f, c->c2);
+}
+
 void io_free_cts(bgv_ct_t *c, int n) {
 	for (int k = 0; k < n; k++) {
 		bgv_ct_clear(&c[k]);
@@ -268,6 +283,14 @@ static int write_polys(const char *path, const nmod_poly_struct *a, int n,
 
 int io_write_polys(const char *path, const nmod_poly_struct *a, int n) {
 	return write_polys(path, a, n, 0);
+}
+
+FILE *io_create_polys(const char *path, int n) {
+	return open_write(path, IO_POLYS, (uint32_t) n);
+}
+
+int io_put_poly(FILE *f, const nmod_poly_t a) {
+	return put_poly(f, a);
 }
 
 int io_write_secret_polys(const char *path, const nmod_poly_struct *a, int n) {
