@@ -23,3 +23,10 @@ kmlwe_fixed = 16
 kmsis_fixed = 10
 gamma_fixed = 886556
 D_fixed = 11
+
+# The ballot proof runs under the shuffle proof's ABDLOP key (one key for the
+# election, as Section 4 describes): it uses the key's first m1 columns of
+# A1, all of A2 and the shuffle's lext extension rows of B, so its s2 has the
+# shuffle's length m2 = 36 (params/shuffle-n256-w2.h) instead of the 32 it
+# would need on its own.
+m2_fixed = 36

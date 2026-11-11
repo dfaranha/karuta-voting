@@ -466,12 +466,19 @@ static void stmt_build(batch_stmt_t *st, int b, nmod_poly_t *v, nmod_poly_t *M,
 /* Public definitions                                                         */
 /*============================================================================*/
 
+/* The election's ABDLOP commitment key, at the shuffle's dimensions; the
+ * ballot proof runs under it too (ballot_setup). Made once. */
+static int ready;
+
 void shuffle_setup(void) {
 	const abdlop_params_struct *tbox = PARAMS->tbox;
 	polyring_srcptr Rq = ring_p();
 	uint8_t ppseed[32];
 	SHA256Context sha;
 
+	if (ready) {
+		return;
+	}
 	lazer_init();
 	SHA256Reset(&sha);
 	SHA256Input(&sha, (const uint8_t *) "karuta/shuffle/pp", 17);
@@ -480,6 +487,14 @@ void shuffle_setup(void) {
 	polymat_alloc(A2prime, Rq, tbox->kmsis, tbox->m2 - tbox->kmsis);
 	polymat_alloc(Bprime, Rq, tbox->l + tbox->lext, tbox->m2 - tbox->kmsis);
 	abdlop_keygen(A1, A2prime, Bprime, ppseed, tbox);
+	ready = 1;
+}
+
+void shuffle_key(void **a1, void **a2prime, void **bprime, unsigned *l) {
+	*a1 = A1;
+	*a2prime = A2prime;
+	*bprime = Bprime;
+	*l = PARAMS->tbox->l;
 }
 
 void shuffle_run_big_stack(void *(*f)(void *), void *arg) {

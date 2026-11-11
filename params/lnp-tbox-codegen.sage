@@ -228,6 +228,14 @@ while True:
         continue
     # we use the packing optimisation from Section 5.3 XXX (paper)
     m2 = kmlwe + kmsis + l + lmbda/2 + 256/d + 1 + approx_proof * 256/d + 1
+    # karuta-voting: a parameter file may fix a larger m2 (longer
+    # commitment randomness s2), so that a proof can run under the
+    # commitment key of another proof, as the ballot proof under the
+    # shuffle's
+    if 'm2_fixed' in globals():
+        if m2 > m2_fixed:
+            err(f"m2_fixed = {m2_fixed} is below the m2 = {m2} this proof needs")
+        m2 = m2_fixed
     stdev2 = gamma2 * mpf(eta) * mpf(nu) * mp.sqrt(m2 * d)
     stdev2 = round_stdev(stdev2)  # XXX
     gamma2 = stdev2 / (mpf(eta) * mpf(nu) * mp.sqrt(m2 * d))  # XXX
@@ -238,6 +246,13 @@ while True:
     # print(f"delta {get_delta_msis(Bound(), kmsis, d, 2 ** log2q)}")
     if get_delta_msis(Bound(), kmsis, d, 2 ** log2q) < DELTA128 and Bound() < 2 ** log2q:
         break
+
+# karuta-voting: with m2 fixed above what the proof needs, the extra
+# randomness enlarges the MLWE instance that hides s1 and m: record its
+# dimension (at least the kmlwe found above, so at least as hard), which the
+# simulatability check below requires exactly.
+if 'm2_fixed' in globals():
+    kmlwe = m2 - kmsis - l - lmbda/2 - 256/d - approx_proof * 256/d - 2
 
 # Find the largest possible gamma which makes the MSIS solution still small.
 gamma = 2 ** log2q

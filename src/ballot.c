@@ -22,6 +22,7 @@
  * ciphertext and t_A1 before the proof's own Fiat-Shamir.
  */
 
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <flint/nmod.h>
@@ -36,6 +37,7 @@
 #endif
 
 #include "ballot.h"
+#include "shuffle.h"
 #include "lnp_iso.h"
 #include "randombytes.h"
 #include "io.h"
@@ -213,20 +215,29 @@ void ballot_context(uint8_t ctx[BALLOT_CTX_BYTES], const uint8_t *election,
 	SHA256Result(&sha, ctx);
 }
 
+/* The ballot proof runs under the election's one ABDLOP key, the shuffle
+ * proof's (shuffle_key), using only its Ajtai part for the witness: the
+ * first m1 columns of A1, all of A2' (so the ballot's s2 has the shuffle's
+ * length, m2 = 36 in params/ballot-n256.sage) and, for the proof's own
+ * extension commitments, the shuffle's lext extension rows of B'. The two
+ * parameter sets share q, the ring and kappa_MSIS. */
 void ballot_setup(void) {
 	const abdlop_params_struct *tbox = PARAMS->tbox;
-	polyring_srcptr Rq = ring_p();
-	uint8_t ppseed[32];
-	SHA256Context sha;
+	void *a1, *a2, *b;
+	unsigned ls;
 
-	lazer_init();
-	SHA256Reset(&sha);
-	SHA256Input(&sha, (const uint8_t *) "karuta/ballot/pp", 16);
-	SHA256Result(&sha, ppseed);
-	polymat_alloc(A1, Rq, tbox->kmsis, tbox->m1);
-	polymat_alloc(A2prime, Rq, tbox->kmsis, tbox->m2 - tbox->kmsis);
-	polymat_alloc(Bprime, Rq, tbox->l + tbox->lext, tbox->m2 - tbox->kmsis);
-	abdlop_keygen(A1, A2prime, Bprime, ppseed, tbox);
+	shuffle_setup();
+	shuffle_key(&a1, &a2, &b, &ls);
+	polymat_ptr A1s = a1, A2s = a2, Bs = b;
+	if (polymat_get_nrows(A1s) != tbox->kmsis || polymat_get_ncols(A1s) < tbox->m1
+			|| polymat_get_ncols(A2s) != tbox->m2 - tbox->kmsis || tbox->l != 0
+			|| polymat_get_nrows(Bs) < ls + tbox->lext) {
+		fprintf(stderr, "ballot: the parameters do not fit the shuffle's commitment key\n");
+		abort();
+	}
+	polymat_get_submat(A1, A1s, 0, 0, tbox->kmsis, tbox->m1, 1, 1);
+	polymat_get_submat(A2prime, A2s, 0, 0, tbox->kmsis, tbox->m2 - tbox->kmsis, 1, 1);
+	polymat_get_submat(Bprime, Bs, ls, 0, tbox->lext, tbox->m2 - tbox->kmsis, 1, 1);
 }
 
 ballot_proof_t *ballot_proof_new(void) {

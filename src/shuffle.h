@@ -50,6 +50,13 @@ typedef struct shuffle_proof_s shuffle_proof_t;
  * (LaZer's prover recurses deeply; see shuffle_run_big_stack). */
 void shuffle_setup(void);
 
+/* The election's ABDLOP commitment key, made by shuffle_setup from a public
+ * seed at the shuffle's dimensions: A1, A2' and B' (LaZer polymat_ptr), and
+ * the number l of B' rows that hold the shuffle's message (the rest are
+ * the proof's extension rows). The ballot proof runs under the same key
+ * (ballot_setup). */
+void shuffle_key(void **A1, void **A2prime, void **Bprime, unsigned *l);
+
 /* Run f(arg) on a thread with a 1 GiB stack and wait for it. */
 void shuffle_run_big_stack(void *(*f)(void *), void *arg);
 
