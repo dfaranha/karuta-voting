@@ -91,7 +91,7 @@ $(SPDZ_LIB): $(wildcard $(SPDZ_DIR)/Networking/*.cpp $(SPDZ_DIR)/Networking/*.h 
 $(BUILD)/mpc: | $(BUILD)
 	mkdir -p $(BUILD)/mpc
 
-$(BUILD)/trustee: $(SRC)/mpc/trustee.cpp $(SRC)/mpc/mpc.hpp $(SRC)/mpc/robust.hpp $(SPDZ_DIR)/Networking/CryptoPlayer.h $(SPDZ_DIR)/Tools/octetStream.h $(MPC_C) $(HEADERS) $(SPDZ_DIR)/Protocols/MaliciousRepPrep.hpp $(SPDZ_LIB) | $(BUILD)/mpc
+$(BUILD)/trustee: $(SRC)/mpc/trustee.cpp $(SRC)/mpc/mpc.hpp $(SRC)/mpc/robust.hpp $(SRC)/mpc/gsz.hpp $(SPDZ_DIR)/Networking/CryptoPlayer.h $(SPDZ_DIR)/Tools/octetStream.h $(MPC_C) $(HEADERS) $(SPDZ_DIR)/Protocols/MaliciousRepPrep.hpp $(SPDZ_LIB) | $(BUILD)/mpc
 	for f in $(MPC_C); do $(CC) -O3 -march=native -std=gnu11 -fPIC -c $$f -o $(BUILD)/mpc/$$(basename $$f .c).o; done
 	$(CXX) $(CXXFLAGS) -c $(SRC)/mpc/trustee.cpp -o $(BUILD)/mpc/trustee.o
 	$(CXX) -o $@ $(BUILD)/mpc/trustee.o $(patsubst $(SRC)/%.c,$(BUILD)/mpc/%.o,$(MPC_C)) $(SPDZ_LIBS)
@@ -127,6 +127,11 @@ baseline-fs: $(BUILD)/baseline-io
 validate: all $(BUILD)/baseline-io
 	$(MAKE) -C $(SPDZ_DIR) malicious-shamir-party.x
 	scripts/validate.sh
+
+# the honest-majority backend (gsz.hpp, with abort): honest runs at n = 3..7
+# and a deviating party at n = 5
+test-gsz: $(BUILD)/trustee
+	scripts/test-gsz.sh
 
 # the robust backend with one party deviating in each way (about a minute)
 test-god: $(BUILD)/trustee

@@ -58,6 +58,7 @@
 
 #include "mpc.hpp"
 #include "robust.hpp"
+#include "gsz.hpp"
 
 #include <sodium.h>
 #include <csignal>
@@ -1117,7 +1118,10 @@ int main(int argc, char *argv[]) {
 	 * MP-SPDZ's (whose default is 1,000). KARUTA_BATCH overrides. */
 	/* KARUTA_MPC=abort selects MP-SPDZ's malicious Shamir (security with
 	 * abort); the default is the robust backend (guaranteed output delivery) */
+	/* KARUTA_MPC=gsz selects the honest-majority backend of gsz.hpp (any n,
+	 * t = (n - 1) / 2; with abort, milestone 1 of PLAN-GSZ.md) */
 	const char *backend = getenv("KARUTA_MPC");
+	const bool gsz = backend && strcmp(backend, "gsz") == 0;
 	const bool robust = !(backend && strcmp(backend, "abort") == 0);
 	OnlineOptions::singleton.batch_size = env_num("KARUTA_BATCH",
 			robust ? 1000000 : 100000, 1, 1L << 26);
@@ -1147,6 +1151,8 @@ int main(int argc, char *argv[]) {
 	if (!robust) {
 		mpcp.reset(new AbortMPC(P));
 		conv_init();
+	} else if (gsz) {
+		mpcp.reset(new GszMPC(P, OnlineOptions::singleton.batch_size, round_timeout));
 	} else {
 		mpcp.reset(new RobustMPC(P, OnlineOptions::singleton.batch_size, round_timeout));
 	}
