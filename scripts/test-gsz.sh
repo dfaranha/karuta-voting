@@ -13,8 +13,8 @@
 #     king corrupting Refresh once another party is in Corr (refresh), and
 #     two deviating parties at once;
 #   - a party deviating in openings (milestone 2d): a wrong share sent to
-#     the king (open), a king sending a wrong value (openking) or claiming
-#     an inconsistency that is not there (openlie);
+#     one party (open), a flag of an inconsistency that is not there
+#     (openflag);
 #   - a party failing by omission (milestone 2b: guaranteed output
 #     delivery): different messages to different parties in a broadcast
 #     (bcast), crashing or going silent at a given round, as the king
@@ -40,7 +40,7 @@ done
 # outputs anything wrong; each aborts or finishes correctly) or "god" (every
 # honest party finishes correctly); party2 deviates too (KARUTA_CHEAT2)
 for c in 5:2:openshare:abort 5:2:deal:abort \
-         5:2:open:god 3:1:open:god 7:3:open:god 5:0:openking:god 5:0:openlie:god \
+         5:2:open:god 3:1:open:god 7:3:open:god 5:2:openflag:god 7:0:openflag:god \
          5:2:mul:god 5:2:mulhide:god 5:0:king:god 3:1:mulhide:god 7:3:mulhide:god \
          5:2:bcast:god 5:2:crash@60:god 5:2:crash@3000:god 5:2:silent@6000:god \
          5:0:crash@3000:god 5:0:silent@200:god 3:1:crash@2000:god 7:3:silent@4000:god \

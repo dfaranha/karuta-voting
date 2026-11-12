@@ -81,7 +81,9 @@ class GszMPC : public MPC {
 	double timeout;
 	PRNG G;
 	int king = 0;		/* the first party not in Corr */
-	const int K = 8;	/* compression factor of the check */
+	/* compression factor of the check: fewer levels (rounds and coins) for
+	 * more local work per level; KARUTA_GSZ_K overrides */
+	const int K = getenv("KARUTA_GSZ_K") ? std::max(2, atoi(getenv("KARUTA_GSZ_K"))) : 8;
 
 	/* Dispute control ([57] section 3.2): public sets, the same at every
 	 * honest party, changed only from broadcast values (sync, coins). A
@@ -282,24 +284,9 @@ class GszMPC : public MPC {
 	bool sync() {
 		const size_t e0 = epoch;
 		octetStream o;
-		std::vector<uint8_t> mask(n, 0);
-		for (int j = 0; j < n; j++) mask[j] = accuse[j];
-		o.append(mask.data(), n);
 		std::vector<octetStream> got;
-		std::vector<char> none;
-		bcast(o, got, &none, n);
-		accuse.assign(n, 0);
+		bcast(o, got, nullptr, 0);
 		st_syncs++;
-		for (int i = 0; i < n; i++) {
-			if (corr[i]) continue;
-			if (none[i] || got[i].get_length() != (size_t) n) {
-				make_corr(i);
-				continue;
-			}
-			for (int j = 0; j < n; j++) {
-				if (got[i].get_data()[j] && !corr[j]) dispute(i, j);
-			}
-		}
 		return epoch != e0;
 	}
 
@@ -480,7 +467,38 @@ class GszMPC : public MPC {
 	 * carries an honest signature, so every honest party accepted it by then.
 	 * At most two messages per sender are kept and relayed: two prove that it
 	 * equivocated. */
+	/* Every broadcast also carries each party's accusations (n bytes after
+	 * the payload): they are applied as by sync, so that a separate sync is
+	 * needed only where no broadcast follows. got[i] is the payload. */
 	void bcast(const octetStream& mine, std::vector<octetStream>& got,
+			std::vector<char> *none = nullptr, size_t maxlen = 0) {
+		if (maxlen == 0) maxlen = mine.get_length();
+		octetStream mm(mine);
+		std::vector<uint8_t> mask(n, 0);
+		for (int j = 0; j < n; j++) mask[j] = accuse[j];
+		mm.append(mask.data(), n);
+		std::vector<octetStream> raw;
+		std::vector<char> nn;
+		ds_bcast(mm, raw, &nn, maxlen + n);
+		accuse.assign(n, 0);
+		got.assign(n, octetStream());
+		if (none) none->assign(n, 0);
+		for (int i = 0; i < n; i++) {
+			if (nn[i] || raw[i].get_length() < (size_t) n) {
+				if (none) (*none)[i] = 1;
+				if (!corr[i]) make_corr(i);
+				continue;
+			}
+			const size_t pl = raw[i].get_length() - n;
+			got[i].append(raw[i].get_data(), pl);
+			if (corr[i]) continue;
+			for (int j = 0; j < n; j++) {
+				if (raw[i].get_data()[pl + j] && !corr[j]) dispute(i, j);
+			}
+		}
+	}
+
+	void ds_bcast(const octetStream& mine, std::vector<octetStream>& got,
 			std::vector<char> *none = nullptr, size_t maxlen = 0) {
 		const uint64_t sess = bc_session++;
 		st_bcasts++;
@@ -1119,308 +1137,160 @@ class GszMPC : public MPC {
 		return true;
 	}
 
-	/* One Output ([57] Protocol 36): every party sends its shares to the
-	 * king (through a relay if in dispute with it), which checks them and
-	 * sends back the values, or the index I of the first inconsistent one
-	 * (a missing share counts as inconsistent). Then a coin gives public
-	 * c_i, and every party broadcasts what it was told (I), its share of
-	 * [sigma] = sum c_i [x_i] and sigma = sum c_i x_i from the values it got,
-	 * its share of value I; a relay also what it forwarded both ways, the
-	 * king what it received. From the broadcast values everyone concludes
-	 * alike: a party told something else than the king says is in dispute
-	 * with it (or the relay is with one of them); a king whose sigma is not
-	 * the secret of [sigma], or that claimed an inconsistency the broadcast
-	 * shares do not show, is in Corr; consistent broadcast shares that
-	 * differ from what the king received put the king and the sender in
-	 * dispute. Returns true with the values, or false once something was
-	 * identified (the caller opens again). Broadcast shares that are
+	/* One opening. [57] opens through the king (Output, Protocol 36: O(n m)
+	 * messages, a coin and a broadcast); with our small n, all-to-all
+	 * shares are cheaper in rounds: every party sends its shares to every
+	 * party it talks to and reconstructs every value itself from the shares
+	 * it got (its own and its peers'), checking that they lie on one
+	 * polynomial of degree t. An honest party gets every honest share (the
+	 * honest parties are never in dispute with each other), at least t + 1
+	 * of them, so a consistent set is the right value and any wrong share
+	 * shows. Then one broadcast: each party's flag, the first value it
+	 * found inconsistent (a missing share counts) or none. If no party
+	 * flags, every honest party has the right values. Otherwise a second
+	 * broadcast resolves every flag: all shares of the flagged values, and
+	 * what each flagger got for its value from each party; a party that
+	 * sent the flagger something else than it broadcasts is in dispute with
+	 * it, and a flagger with nothing to show is in Corr. Returns true with
+	 * the values, or false once something was identified (the caller opens
+	 * again; the shares do not change). Broadcast shares that are
 	 * themselves inconsistent mean a bad sharing from an earlier segment:
 	 * milestone 3 (this party aborts). */
-	bool output_once(const std::vector<Field>& mine, std::vector<Field>& sec) {
+	bool open_once(const std::vector<Field>& mine, std::vector<Field>& sec) {
 		const size_t m = mine.size(), e0 = epoch;
-		const int kk = king;
-		const Field NONE = u64_to_field(RING_Q - 1);	/* "told nothing" */
-		/* open: a wrong share to the king, the right one broadcast;
-		 * openshare: the wrong one broadcast too */
+		/* open: a wrong share to one party, the right one broadcast;
+		 * openshare: a wrong share to all and broadcast; openflag: a false
+		 * flag */
 		std::vector<Field> sent(mine);
-		if ((cheat == "open" || cheat == "openshare") && m > 0 && me != kk) sent[0] = fadd(sent[0], u64_to_field(1));
+		if ((cheat == "open" || cheat == "openshare") && m > 0) sent[0] = fadd(sent[0], u64_to_field(1));
 		const std::vector<Field>& claimed = cheat == "openshare" ? sent : mine;
-		std::vector<int> relayed;
-		for (int p = 0; p < n; p++) {
-			if (p != kk && !corr[p] && disp[kk][p]) relayed.push_back(p);
-		}
-		/* round 1: shares to the king or the relay */
 		std::vector<octetStream> out(n), in;
-		if (me != kk) {
-			if (!disp[me][kk]) pack(out[kk], sent);
-			else {
-				const int r = relay(me);
-				if (r >= 0) pack(out[r], sent);
-			}
+		for (int j = 0; j < n; j++) {
+			if (!talks(j)) continue;
+			if (cheat == "open" && j != (me + 1) % n) pack(out[j], mine);
+			else pack(out[j], sent);
 		}
-		rx_cap = packed_bytes(m) + 64;
 		xchg(out, in);
-		std::vector<std::vector<Field>> fwd(n);	/* at a relay: what it got from each relayed party */
-		std::vector<char> fwd_ok(n, 0);
-		std::vector<std::vector<Field>> via(n);	/* at the king: relayed shares */
-		std::vector<char> via_ok(n, 0);
-		if (!relayed.empty()) {
-			std::vector<octetStream> outr(n), inr;
-			std::vector<int> mine_rel;
-			for (int p : relayed) {
-				if (relay(p) == me) mine_rel.push_back(p);
-			}
-			if (!mine_rel.empty() && me != kk) {
-				std::vector<Field> fw;
-				for (int p : mine_rel) {
-					unpack(in[p], m, fwd[p], p);
-					fwd_ok[p] = talks(p) && !accuse[p];
-					fw.insert(fw.end(), fwd[p].begin(), fwd[p].end());
-				}
-				pack(outr[kk], fw);
-			}
-			rx_cap = packed_bytes(m * n) + 64;
-			xchg(outr, inr);
-			if (me == kk) {
-				std::vector<std::vector<int>> by(n);
-				for (int p : relayed) {
-					const int r = relay(p);
-					if (r >= 0) by[r].push_back(p);
-				}
-				for (int r = 0; r < n; r++) {
-					if (by[r].empty()) continue;
-					std::vector<Field> fw;
-					unpack(inr[r], m * by[r].size(), fw, r);
-					const bool ok = talks(r) && !accuse[r];
-					for (size_t i = 0; i < by[r].size(); i++) {
-						via[by[r][i]].assign(fw.begin() + i * m, fw.begin() + (i + 1) * m);
-						via_ok[by[r][i]] = ok;
-					}
-				}
-			}
-		}
-		/* at the king: every share, the first inconsistent value */
-		std::vector<std::vector<Field>> ksh(n);
+		std::vector<std::vector<Field>> sh(n);
 		std::vector<char> have(n, 0);
-		Field kI = u64_to_field(0);	/* I + 1, 0 for none */
-		std::vector<Field> vals(m);
-		if (me == kk) {
-			std::vector<char> use(n, 0);
-			bool missing = false;
-			for (int p = 0; p < n; p++) {
-				if (corr[p]) continue;
-				if (p == me) { ksh[p] = sent; have[p] = 1; }
-				else if (!disp[me][p]) {
-					unpack(in[p], m, ksh[p], p);
-					have[p] = talks(p) && !accuse[p];
-				} else {
-					ksh[p] = via[p].size() == m ? via[p] : std::vector<Field>(m);
-					have[p] = via_ok[p];
-				}
-				if (!have[p]) missing = true;
-				use[p] = have[p];
-			}
-			std::vector<int> base;
-			for (int p = 0; p < n && (int) base.size() < t + 1; p++) {
-				if (use[p]) base.push_back(p);
-			}
-			if (missing || (int) base.size() < t + 1) kI = u64_to_field(1);
-			else {
-				const std::vector<Field> l0 = lagrange_set(base, Field());
-				std::vector<std::vector<Field>> ext(n);
-				for (int p = 0; p < n; p++) {
-					if (use[p] && std::find(base.begin(), base.end(), p) == base.end()) ext[p] = lagrange_set(base, X[p]);
-				}
-				for (size_t v = 0; v < m && field_to_u64(kI) == 0; v++) {
-					for (int p = 0; p < n; p++) {
-						if (ext[p].empty()) continue;
-						Field e;
-						for (int i = 0; i <= t; i++) e = fadd(e, fmul(ext[p][i], ksh[base[i]][v]));
-						if (!(e == ksh[p][v])) { kI = u64_to_field(v + 1); break; }
-					}
-					Field sv;
-					for (int i = 0; i <= t; i++) sv = fadd(sv, fmul(l0[i], ksh[base[i]][v]));
-					vals[v] = sv;
-				}
-			}
-			if (cheat == "openlie") kI = u64_to_field(1);
-			if (cheat == "openking" && m > 0) vals[0] = fadd(vals[0], u64_to_field(1));
-		}
-		/* round 2: I and the values, from the king (through the relays) */
-		std::vector<Field> msg(1 + m);
-		msg[0] = kI;
-		std::copy(vals.begin(), vals.end(), msg.begin() + 1);
-		std::vector<octetStream> out2(n), in2;
-		if (me == kk) {
-			for (int p = 0; p < n; p++) {
-				if (talks(p)) {
-					std::vector<Field> mm(msg);
-					if (cheat == "openking" && p == (me + 1) % n && m > 0) mm[1] = vals[0];	/* one party gets the right value */
-					pack(out2[p], mm);
-				}
-			}
-		}
-		rx_cap = packed_bytes(1 + m) + 64;
-		xchg(out2, in2);
-		std::vector<Field> told(1 + m);
-		bool told_ok = true;
-		if (me == kk) told = msg;
-		else if (!disp[me][kk]) {
-			unpack(in2[kk], 1 + m, told, kk);
-			told_ok = talks(kk) && !accuse[kk];
-		}
-		std::vector<std::vector<Field>> back(n);	/* at a relay: what it passed back */
-		if (!relayed.empty()) {
-			std::vector<octetStream> outb(n), inb;
-			if (me != kk) {
-				for (int p : relayed) {
-					if (relay(p) == me) {
-						back[p] = told;
-						pack(outb[p], told);
-					}
-				}
-			}
-			rx_cap = packed_bytes(1 + m) + 64;
-			xchg(outb, inb);
-			if (me != kk && disp[me][kk]) {
-				const int r = relay(me);
-				if (r >= 0) {
-					unpack(inb[r], 1 + m, told, r);
-					told_ok = talks(r) && !accuse[r];
-				} else told_ok = false;
-			}
-		}
-		if (!told_ok) { told.assign(1 + m, Field()); told[0] = NONE; }
-		/* the coin, and what everyone broadcasts */
-		unsigned char seed[32];
-		coin(seed);
-		if (epoch != e0) return false;
-		PRNG R;
-		R.SetSeed(seed);
-		std::vector<Field> c(m);
-		for (size_t v = 0; v < m; v++) c[v] = frand(R);
-		auto sigma_of = [&](const std::vector<Field>& t1) {
-			Field sg;
-			for (size_t v = 0; v < m; v++) sg = fadd(sg, fmul(c[v], t1[1 + v]));
-			return sg;
-		};
-		Field ss;
-		for (size_t v = 0; v < m; v++) ss = fadd(ss, fmul(c[v], mine[v]));
-		const size_t kI_idx = field_to_u64(told[0]);	/* as this party was told */
-		/* [I+1, sigma share, sigma, share of value I, fwd_I (n), fwd_sigma (n), recv_I (n), recv_ok (n)] */
-		const size_t w = 4 + 4 * (size_t) n;
-		std::vector<Field> b(w);
-		b[0] = told[0];
-		b[1] = ss;
-		b[2] = told[0] == Field() ? sigma_of(told) : Field();
-		const size_t I = (told[0] == NONE || told[0] == Field() || kI_idx > m) ? (size_t) -1 : kI_idx - 1;
-		if (I != (size_t) -1) b[3] = claimed[I];
-		for (int p : relayed) {
-			if (relay(p) == me && me != kk) {
-				if (I != (size_t) -1 && fwd[p].size() == m) b[4 + p] = fwd[p][I];
-				if (back[p].size() == 1 + m && back[p][0] == Field()) b[4 + n + p] = sigma_of(back[p]);
-				else b[4 + n + p] = NONE;
-			}
-		}
-		if (me == kk && I != (size_t) -1) {
-			for (int p = 0; p < n; p++) {
-				if (corr[p]) continue;
-				b[4 + 2 * n + p] = ksh[p].size() == m ? ksh[p][I] : Field();
-				b[4 + 3 * n + p] = u64_to_field(have[p]);
-			}
-		}
-		octetStream o;
-		pack(o, b);
-		std::vector<octetStream> got;
-		std::vector<char> none;
-		bcast(o, got, &none, packed_bytes(w));
-		std::vector<std::vector<Field>> B(n);
-		std::vector<char> A(n, 0);
+		bool missing = false;
 		for (int i = 0; i < n; i++) {
 			if (corr[i]) continue;
-			if (i == me) { B[i] = b; A[i] = 1; continue; }
-			if (none[i] || !unpack_bcast(got[i], w, B[i])) { make_corr(i); continue; }
-			A[i] = 1;
+			if (i == me) { sh[i] = mine; have[i] = 1; continue; }
+			if (disp[me][i]) continue;
+			unpack(in[i], m, sh[i], i);
+			have[i] = talks(i) && !accuse[i];
+			if (!have[i]) missing = true;
 		}
-		if (epoch != e0) return false;
-		if (!A[kk]) return false;
-		const std::vector<char> corr0(corr);
-		const std::vector<std::vector<char>> disp0(disp);
-		const Field kIb = B[kk][0];
-		/* whoever disagrees with the king about what it was told */
-		auto blame = [&](int i) {
-			if (!disp0[kk][i]) dispute(kk, i);
-			else {
-				const int r = relay(i);
-				if (r < 0 || !A[r]) return;
-				const Field rs = B[r][4 + n + i];
-				if (!(rs == B[i][2]) || !(B[r][0] == B[i][0])) dispute(r, i);
-				else dispute(r, kk);
-			}
-		};
-		for (int i = 0; i < n; i++) {
-			if (!A[i] || i == kk) continue;
-			if (!(B[i][0] == kIb)) blame(i);
+		std::vector<int> base;
+		for (int p = 0; p < n && (int) base.size() < t + 1; p++) {
+			if (have[p]) base.push_back(p);
 		}
-		if (epoch != e0) return false;
-		if (kIb == Field()) {
-			/* the values: sigma against [sigma] */
-			std::vector<Field> sv(n);
-			for (int i = 0; i < n; i++) {
-				if (A[i]) sv[i] = B[i][1];
-			}
-			if (!on_poly(sv, A, t)) abort_with("an inconsistent sharing opened: finding its culprit needs the verifiable system (milestone 3)");
-			std::vector<int> base;
-			for (int p = 0; p < n && (int) base.size() < t + 1; p++) {
-				if (A[p]) base.push_back(p);
-			}
+		size_t flag = 0;	/* value + 1 */
+		sec.assign(m, Field());
+		if (missing || (int) base.size() < t + 1) flag = m ? 1 : 0;
+		else {
 			const std::vector<Field> l0 = lagrange_set(base, Field());
-			Field s0;
-			for (int i = 0; i <= t; i++) s0 = fadd(s0, fmul(l0[i], sv[base[i]]));
-			if (!(s0 == B[kk][2])) { make_corr(kk); return false; }
-			for (int i = 0; i < n; i++) {
-				if (A[i] && i != kk && !(B[i][2] == B[kk][2])) blame(i);
+			std::vector<std::vector<Field>> ext(n);
+			for (int p = 0; p < n; p++) {
+				if (have[p] && std::find(base.begin(), base.end(), p) == base.end()) ext[p] = lagrange_set(base, X[p]);
 			}
-			if (epoch != e0) return false;
-			sec.assign(told.begin() + 1, told.end());
+			for (size_t v = 0; v < m && !flag; v++) {
+				for (int p = 0; p < n; p++) {
+					if (ext[p].empty()) continue;
+					Field e;
+					for (int i = 0; i <= t; i++) e = fadd(e, fmul(ext[p][i], sh[base[i]][v]));
+					if (!(e == sh[p][v])) { flag = v + 1; break; }
+				}
+				Field sv;
+				for (int i = 0; i <= t; i++) sv = fadd(sv, fmul(l0[i], sh[base[i]][v]));
+				sec[v] = sv;
+			}
+		}
+		if (cheat == "openflag" && m > 0) flag = 1;
+		/* broadcast 1: the flags */
+		std::vector<Field> f1 = { u64_to_field(flag) };
+		octetStream o;
+		pack(o, f1);
+		std::vector<octetStream> got;
+		std::vector<char> none;
+		bcast(o, got, &none, packed_bytes(1));
+		std::vector<size_t> fl(n, 0);
+		std::vector<char> A(n, 0);
+		bool any = false;
+		for (int i = 0; i < n; i++) {
+			if (corr[i]) continue;
+			std::vector<Field> v;
+			if (i == me) v = f1;
+			else if (none[i] || !unpack_bcast(got[i], 1, v)) { make_corr(i); continue; }
+			A[i] = 1;
+			fl[i] = field_to_u64(v[0]);
+			if (fl[i] > m) { make_corr(i); continue; }
+			any |= fl[i] != 0;
+		}
+		if (epoch != e0) return false;
+		if (!any) {
+			st_opened += m;
 			return true;
 		}
-		/* the king says value I is inconsistent: the shares, as broadcast */
-		const size_t Ib = field_to_u64(kIb) - 1;
-		if (Ib >= m) { make_corr(kk); return false; }
-		std::vector<Field> sh(n);
+		/* broadcast 2: every party's shares of the flagged values, and each
+		 * flagger's view of its value (what it got, and from whom) */
+		std::vector<size_t> idx;
 		for (int i = 0; i < n; i++) {
-			if (A[i]) sh[i] = B[i][3];
+			if (A[i] && fl[i] && std::find(idx.begin(), idx.end(), fl[i] - 1) == idx.end()) idx.push_back(fl[i] - 1);
 		}
-		if (!on_poly(sh, A, t)) abort_with("an inconsistent sharing opened: finding its culprit needs the verifiable system (milestone 3)");
-		bool found = false;
-		for (int i = 0; i < n; i++) {
-			if (!A[i] || i == kk || corr0[i]) continue;
-			const bool kh = !(B[kk][4 + 3 * n + i] == Field());
-			const Field kr = B[kk][4 + 2 * n + i];
-			if (!disp0[kk][i]) {
-				if (!kh || !(kr == sh[i])) { dispute(kk, i); found = true; }
-			} else {
-				const int r = relay(i);
-				if (r < 0 || !A[r]) continue;
-				if (!(B[r][4 + i] == sh[i])) { dispute(r, i); found = true; }
-				else if (!kh || !(kr == B[r][4 + i])) { dispute(r, kk); found = true; }
+		std::sort(idx.begin(), idx.end());
+		const size_t w = idx.size() + 2 * (size_t) n;
+		std::vector<Field> b(w);
+		for (size_t k = 0; k < idx.size(); k++) b[k] = claimed[idx[k]];
+		if (flag) {
+			for (int p = 0; p < n; p++) {
+				if (have[p] && p != me) b[idx.size() + p] = sh[p][flag - 1];
+				b[idx.size() + n + p] = u64_to_field(have[p]);
 			}
 		}
-		/* everything the king got agrees with consistent shares: it lied */
-		if (!found) make_corr(kk);
+		octetStream o2;
+		pack(o2, b);
+		std::vector<octetStream> got2;
+		std::vector<char> none2;
+		bcast(o2, got2, &none2, packed_bytes(w));
+		std::vector<std::vector<Field>> B(n);
+		for (int i = 0; i < n; i++) {
+			if (!A[i] || corr[i]) { A[i] = 0; continue; }
+			if (i == me) B[i] = b;
+			else if (none2[i] || !unpack_bcast(got2[i], w, B[i])) { make_corr(i); A[i] = 0; }
+		}
+		if (epoch != e0) return false;
+		const std::vector<std::vector<char>> disp0(disp);
+		for (size_t k = 0; k < idx.size(); k++) {
+			std::vector<Field> sv(n);
+			for (int i = 0; i < n; i++) {
+				if (A[i]) sv[i] = B[i][k];
+			}
+			if (!on_poly(sv, A, t)) abort_with("an inconsistent sharing opened: finding its culprit needs the verifiable system (milestone 3)");
+		}
+		for (int f = 0; f < n; f++) {
+			if (!A[f] || !fl[f]) continue;
+			const size_t k = std::find(idx.begin(), idx.end(), fl[f] - 1) - idx.begin();
+			bool found = false;
+			for (int j = 0; j < n; j++) {
+				if (j == f || !A[j] || disp0[f][j]) continue;
+				const bool h = !(B[f][idx.size() + n + j] == Field());
+				if (!h || !(B[f][idx.size() + j] == B[j][k])) { dispute(f, j); found = true; }
+			}
+			if (!found) make_corr(f);	/* nothing to show: a false flag */
+		}
 		return false;
 	}
 
-	/* An opening: Outputs until one succeeds (each failure identifies a
-	 * cheater or a dispute; the shares do not change) */
+	/* An opening, until it succeeds (each failure identifies a cheater or
+	 * a dispute; the shares do not change) */
 	void open_raw(const std::vector<Field>& mine, std::vector<Field>& sec) {
 		for (int tries = 0;; tries++) {
-			if (output_once(mine, sec)) break;
+			if (open_once(mine, sec)) break;
 			st_open_retries++;
 			if (tries > n * n) abort_with("an opening keeps failing");
 		}
-		st_opened += mine.size();
 	}
 
 	/*------------------------------------------------------------------------*/
@@ -1496,6 +1366,14 @@ class GszMPC : public MPC {
 			l[i] = fmul(num, den.invert());
 		}
 		return l;
+	}
+
+	/* a challenge from a public stream, outside the points 1..avoid */
+	static Field challenge_from(PRNG& R, int avoid) {
+		for (;;) {
+			const Field l = frand(R);
+			if (field_to_u64(l) == 0 || field_to_u64(l) > (uint64_t) avoid) return l;
+		}
 	}
 
 	/* a challenge in F_q outside the interpolation points 1..avoid */
@@ -1854,143 +1732,173 @@ class GszMPC : public MPC {
 		return 1;
 	}
 
-	/* One repetition of the check of the pending products: 1 if right, -1
-	 * if a cheater or a dispute was found (or corr or disp changed) */
-	int check_once(const std::vector<Field>& qx, const std::vector<Field>& qy,
-			const RecBuf& qr) {
+	/* The check of the pending products, its R repetitions in lockstep (one
+	 * coin per stage expanded for all of them, one king round per level, one
+	 * opening at the end): 1 if right, -1 if a cheater or a dispute was
+	 * found (or corr or disp changed). */
+	int check_reps(const std::vector<Field>& qx, const std::vector<Field>& qy,
+			const RecBuf& qr, int Rn) {
 		const size_t m = qr.m, e0 = epoch;
 		const int kk = qr.king;
-		/* De-Linearization, with independent rho_i from a coin */
+		/* De-Linearization, with independent rho_i from one coin */
 		unsigned char seed[32];
 		coin(seed);
+		if (epoch != e0) return -1;
 		PRNG R;
 		R.SetSeed(seed);
-		std::vector<Field> x(m), y(qy), vt(W());
-		const Refill *rc = nullptr;
-		for (size_t i = 0; i < m; i++) {
-			const Field rho = frand(R);
-			x[i] = fmul(rho, qx[i]);
-			vt_add(vt, rho, qr, i, rc);
-		}
-		if (epoch != e0) return -1;
-		/* Dimension-Reduction while the tuple is longer than K */
-		while (x.size() > (size_t) K) {
-			const size_t L = (x.size() + K - 1) / K;
-			x.resize(L * K);
-			y.resize(L * K);
-			/* the parts at points 1..K, and their extensions at K+1..2K-1 */
-			std::vector<std::vector<Field>> fx(2 * K - 1, std::vector<Field>(L)),
-					fy(2 * K - 1, std::vector<Field>(L));
-			for (int j = 0; j < K; j++) {
-				std::copy(x.begin() + j * L, x.begin() + (j + 1) * L, fx[j].begin());
-				std::copy(y.begin() + j * L, y.begin() + (j + 1) * L, fy[j].begin());
+		std::vector<std::vector<Field>> x(Rn, std::vector<Field>(m)), y(Rn, qy), vt(Rn, std::vector<Field>(W()));
+		for (int r = 0; r < Rn; r++) {
+			const Refill *rc = nullptr;
+			for (size_t i = 0; i < m; i++) {
+				const Field rho = frand(R);
+				x[r][i] = fmul(rho, qx[i]);
+				vt_add(vt[r], rho, qr, i, rc);
 			}
-			for (int p = K; p < 2 * K - 1; p++) {
-				const std::vector<Field> l = lagrange_at(K, u64_to_field(p + 1));
-				for (size_t e = 0; e < L; e++) {
-					Field ax, ay;
-					for (int j = 0; j < K; j++) {
-						ax = fadd(ax, fmul(l[j], fx[j][e]));
-						ay = fadd(ay, fmul(l[j], fy[j][e]));
+		}
+		/* Dimension-Reduction while the tuples are longer than K */
+		while (x[0].size() > (size_t) K) {
+			const size_t L = (x[0].size() + K - 1) / K;
+			std::vector<std::vector<std::vector<Field>>> fx(Rn), fy(Rn);
+			std::vector<std::vector<Field>> ax, ay;
+			for (int r = 0; r < Rn; r++) {
+				x[r].resize(L * K);
+				y[r].resize(L * K);
+				fx[r].assign(2 * K - 1, std::vector<Field>(L));
+				fy[r].assign(2 * K - 1, std::vector<Field>(L));
+				for (int j = 0; j < K; j++) {
+					std::copy(x[r].begin() + j * L, x[r].begin() + (j + 1) * L, fx[r][j].begin());
+					std::copy(y[r].begin() + j * L, y[r].begin() + (j + 1) * L, fy[r][j].begin());
+				}
+				for (int p = K; p < 2 * K - 1; p++) {
+					const std::vector<Field> l = lagrange_at(K, u64_to_field(p + 1));
+					for (size_t e = 0; e < L; e++) {
+						Field a1, a2;
+						for (int j = 0; j < K; j++) {
+							a1 = fadd(a1, fmul(l[j], fx[r][j][e]));
+							a2 = fadd(a2, fmul(l[j], fy[r][j][e]));
+						}
+						fx[r][p][e] = a1;
+						fy[r][p][e] = a2;
 					}
-					fx[p][e] = ax;
-					fy[p][e] = ay;
+				}
+				for (int p = 0; p < 2 * K - 1; p++) {
+					if (p == K - 1) continue;
+					ax.push_back(fx[r][p]);
+					ay.push_back(fy[r][p]);
 				}
 			}
-			/* inner products at points 1..K-1 and K+1..2K-1, one king round */
-			std::vector<std::vector<Field>> ax, ay;
-			for (int p = 0; p < 2 * K - 1; p++) {
-				if (p == K - 1) continue;
-				ax.push_back(fx[p]);
-				ay.push_back(fy[p]);
-			}
+			/* inner products of every repetition, one king round */
 			std::vector<Field> got;
 			RecBuf rb;
 			inner_products(ax, ay, got, &rb, true);
 			if (epoch != e0) return -1;
-			std::vector<std::vector<Field>> vp(2 * K - 1, std::vector<Field>(W()));
-			const Refill *rc2 = nullptr;
-			for (int p = 0, g = 0; p < 2 * K - 1; p++) {
-				if (p == K - 1) continue;
-				vt_add(vp[p], u64_to_field(1), rb, g++, rc2);
-			}
-			vp[K - 1] = vt;
-			for (int p = 0; p < K - 1; p++) vt_axpy(vp[K - 1], Field() - u64_to_field(1), vp[p]);
-			const Field lambda = challenge(2 * K - 1);
+			unsigned char ls[32];
+			coin(ls);
 			if (epoch != e0) return -1;
-			const std::vector<Field> lk = lagrange_at(K, lambda), l2 = lagrange_at(2 * K - 1, lambda);
-			std::vector<Field> nx(L), ny(L);
-			for (size_t e = 0; e < L; e++) {
-				Field a, b;
-				for (int j = 0; j < K; j++) {
-					a = fadd(a, fmul(lk[j], fx[j][e]));
-					b = fadd(b, fmul(lk[j], fy[j][e]));
+			PRNG RL;
+			RL.SetSeed(ls);
+			const Refill *rc2 = nullptr;
+			size_t g = 0;
+			for (int r = 0; r < Rn; r++) {
+				std::vector<std::vector<Field>> vp(2 * K - 1, std::vector<Field>(W()));
+				for (int p = 0; p < 2 * K - 1; p++) {
+					if (p == K - 1) continue;
+					vt_add(vp[p], u64_to_field(1), rb, g++, rc2);
 				}
-				nx[e] = a;
-				ny[e] = b;
+				vp[K - 1] = vt[r];
+				for (int p = 0; p < K - 1; p++) vt_axpy(vp[K - 1], Field() - u64_to_field(1), vp[p]);
+				const Field lambda = challenge_from(RL, 2 * K - 1);
+				const std::vector<Field> lk = lagrange_at(K, lambda), l2 = lagrange_at(2 * K - 1, lambda);
+				std::vector<Field> nx(L), ny(L);
+				for (size_t e = 0; e < L; e++) {
+					Field a1, a2;
+					for (int j = 0; j < K; j++) {
+						a1 = fadd(a1, fmul(lk[j], fx[r][j][e]));
+						a2 = fadd(a2, fmul(lk[j], fy[r][j][e]));
+					}
+					nx[e] = a1;
+					ny[e] = a2;
+				}
+				std::fill(vt[r].begin(), vt[r].end(), Field());
+				for (int p = 0; p < 2 * K - 1; p++) vt_axpy(vt[r], l2[p], vp[p]);
+				x[r].swap(nx);
+				y[r].swap(ny);
 			}
-			std::fill(vt.begin(), vt.end(), Field());
-			for (int p = 0; p < 2 * K - 1; p++) vt_axpy(vt, l2[p], vp[p]);
-			x.swap(nx);
-			y.swap(ny);
 		}
-		/* Randomization and the last step: d single products and a random
-		 * tuple (a, b, ab) as d + 1 points, extended to 2d + 1 */
-		const int d = (int) x.size();
+		/* Randomization and the last step, for every repetition: d single
+		 * products and a random tuple as d + 1 points, extended to 2d + 1 */
+		const int d = (int) x[0].size();
 		const int D = d + 1;
-		std::vector<Field> fx(2 * D - 1), fy(2 * D - 1);
-		for (int j = 0; j < d; j++) {
-			fx[j] = x[j];
-			fy[j] = y[j];
-		}
-		fx[d] = next_rand();
-		fy[d] = next_rand();
-		if (epoch != e0) return -1;
-		for (int p = D; p < 2 * D - 1; p++) {
-			const std::vector<Field> l = lagrange_at(D, u64_to_field(p + 1));
-			Field a, b;
-			for (int j = 0; j < D; j++) {
-				a = fadd(a, fmul(l[j], fx[j]));
-				b = fadd(b, fmul(l[j], fy[j]));
-			}
-			fx[p] = a;
-			fy[p] = b;
-		}
-		/* products at 1..d-1, the random tuple's at d+1, and at D+1..2D-1 */
+		std::vector<std::vector<Field>> fx(Rn, std::vector<Field>(2 * D - 1)), fy(Rn, std::vector<Field>(2 * D - 1));
 		std::vector<std::vector<Field>> ax, ay;
-		for (int p = 0; p < 2 * D - 1; p++) {
-			if (p == d - 1) continue;
-			ax.push_back({ fx[p] });
-			ay.push_back({ fy[p] });
+		for (int r = 0; r < Rn; r++) {
+			for (int j = 0; j < d; j++) {
+				fx[r][j] = x[r][j];
+				fy[r][j] = y[r][j];
+			}
+			fx[r][d] = next_rand();
+			fy[r][d] = next_rand();
+		}
+		if (epoch != e0) return -1;
+		for (int r = 0; r < Rn; r++) {
+			for (int p = D; p < 2 * D - 1; p++) {
+				const std::vector<Field> l = lagrange_at(D, u64_to_field(p + 1));
+				Field a1, a2;
+				for (int j = 0; j < D; j++) {
+					a1 = fadd(a1, fmul(l[j], fx[r][j]));
+					a2 = fadd(a2, fmul(l[j], fy[r][j]));
+				}
+				fx[r][p] = a1;
+				fy[r][p] = a2;
+			}
+			for (int p = 0; p < 2 * D - 1; p++) {
+				if (p == d - 1) continue;
+				ax.push_back({ fx[r][p] });
+				ay.push_back({ fy[r][p] });
+			}
 		}
 		std::vector<Field> got;
 		RecBuf rb;
 		inner_products(ax, ay, got, &rb, true);
 		if (epoch != e0) return -1;
-		std::vector<std::vector<Field>> vp(2 * D - 1, std::vector<Field>(W()));
+		unsigned char ls[32];
+		coin(ls);
+		if (epoch != e0) return -1;
+		PRNG RL;
+		RL.SetSeed(ls);
 		const Refill *rc2 = nullptr;
-		for (int p = 0, g = 0; p < 2 * D - 1; p++) {
-			if (p == d - 1) continue;
-			vt_add(vp[p], u64_to_field(1), rb, g++, rc2);
+		size_t g = 0;
+		std::vector<Field> fa(Rn), fb(Rn), op;
+		for (int r = 0; r < Rn; r++) {
+			std::vector<std::vector<Field>> vp(2 * D - 1, std::vector<Field>(W()));
+			for (int p = 0; p < 2 * D - 1; p++) {
+				if (p == d - 1) continue;
+				vt_add(vp[p], u64_to_field(1), rb, g++, rc2);
+			}
+			vp[d - 1] = vt[r];
+			for (int p = 0; p < d - 1; p++) vt_axpy(vp[d - 1], Field() - u64_to_field(1), vp[p]);
+			const Field lambda = challenge_from(RL, 2 * D - 1);
+			const std::vector<Field> l1 = lagrange_at(D, lambda), l2 = lagrange_at(2 * D - 1, lambda);
+			for (int j = 0; j < D; j++) {
+				fa[r] = fadd(fa[r], fmul(l1[j], fx[r][j]));
+				fb[r] = fadd(fb[r], fmul(l1[j], fy[r][j]));
+			}
+			std::fill(vt[r].begin(), vt[r].end(), Field());
+			for (int p = 0; p < 2 * D - 1; p++) vt_axpy(vt[r], l2[p], vp[p]);
+			op.push_back(fa[r]);
+			op.push_back(fb[r]);
+			op.push_back(vt[r][T_Z]);
 		}
-		vp[d - 1] = vt;
-		for (int p = 0; p < d - 1; p++) vt_axpy(vp[d - 1], Field() - u64_to_field(1), vp[p]);
-		const Field lambda = challenge(2 * D - 1);
-		if (epoch != e0) return -1;
-		const std::vector<Field> l1 = lagrange_at(D, lambda), l2 = lagrange_at(2 * D - 1, lambda);
-		Field fa, fb;
-		for (int j = 0; j < D; j++) {
-			fa = fadd(fa, fmul(l1[j], fx[j]));
-			fb = fadd(fb, fmul(l1[j], fy[j]));
-		}
-		std::fill(vt.begin(), vt.end(), Field());
-		for (int p = 0; p < 2 * D - 1; p++) vt_axpy(vt, l2[p], vp[p]);
 		std::vector<Field> fin;
-		open_raw({ fa, fb, vt[T_Z] }, fin);
+		open_raw(op, fin);
 		if (epoch != e0) return -1;
-		if (fmul(fin[0], fin[1]) == fin[2]) return 1;
-		st_fault_analyses++;
-		return check_single_mult(fa, fb, vt, kk);
+		for (int r = 0; r < Rn; r++) {
+			if (!(fmul(fin[3 * r], fin[3 * r + 1]) == fin[3 * r + 2])) {
+				st_fault_analyses++;
+				return check_single_mult(fa[r], fb[r], vt[r], kk);
+			}
+		}
+		return 1;
 	}
 
 	/* Check every product since the last check. Returns 1 if they are
@@ -2005,7 +1913,10 @@ class GszMPC : public MPC {
 		/* products made across a change of corr or disp (a party failed
 		 * meanwhile, already accounted for) may be wrong without anyone to
 		 * blame: they are made again, unchecked */
-		if (epoch != pend_epoch || sync()) ok = -1;
+		/* accusations pending from the products are applied by the
+		 * check's first broadcast (its coin): a change then fails the
+		 * check with -1 */
+		if (epoch != pend_epoch) ok = -1;
 		else if (check_refresh() < 0) ok = -1;
 		else {
 			/* the error of one repetition: 1/q for De-Linearization,
@@ -2015,8 +1926,8 @@ class GszMPC : public MPC {
 			for (size_t sz = m; sz > (size_t) K; sz = (sz + K - 1) / K) levels++;
 			const double err = log2(1.0 + 2.0 * (K - 1) * levels + 2.0 * K) - log2((double) RING_Q);
 			const int reps = std::max(1, (int) ceil(80.0 / -err));
-			for (int r = 0; r < reps && ok == 1; r++) ok = check_once(px, py, pend);
-			if (ok == 1 && (sync() || epoch != e0)) ok = -1;
+			ok = check_reps(px, py, pend, reps);
+			if (ok == 1 && epoch != e0) ok = -1;
 		}
 		st_checks++;
 		st_checked += m;
