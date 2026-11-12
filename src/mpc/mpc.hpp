@@ -176,6 +176,10 @@ struct MPC {
 	virtual void prefill(size_t triples, size_t bits) { (void) triples; (void) bits; }
 	/* the parties identified as corrupt, to carry over between runs (the same
 	 * at every honest party); empty for backends without elimination */
+	/* whether a region whose check fails is made again as a region until it
+	 * passes (gsz: each failure identifies a new dispute), rather than once
+	 * more outside a region (robust: with Beaver triples) */
+	virtual bool rerun_regions() const { return false; }
 	virtual std::vector<char> eliminated() const { return {}; }
 	virtual void set_eliminated(const std::vector<char>& e) { (void) e; }
 };

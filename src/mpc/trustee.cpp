@@ -124,9 +124,14 @@ static void gen_digits(MPC& mpc, size_t n,
 			x[k] = mpc.bit();
 			y[k] = mpc.bit();
 		}
-		mpc.fast_begin();
-		mpc.mul(x, y, prod);
-		if (!mpc.fast_end()) mpc.mul(x, y, prod);
+		/* in a fast region; if its check fails, once more with Beaver triples
+		 * (robust), or as a region until it passes (gsz) */
+		for (int pass = 0;; pass++) {
+			const bool fast = pass == 0 || mpc.rerun_regions();
+			if (fast) mpc.fast_begin();
+			mpc.mul(x, y, prod);
+			if (!fast || mpc.fast_end()) break;
+		}
 		mpc.open(prod, 0, prod.size(), opened);
 		size_t next = 0;
 		for (size_t k = 0; k < nc && next < todo.size(); k++) {
@@ -494,10 +499,11 @@ static void gen_pairs(MPC& mpc, size_t count,
 		std::vector<SShare> lt;
 		/* the comparison in a fast region, recomputed with Beaver triples if
 		 * its check fails */
-		for (int pass = 0; pass < 2; pass++) {
-			if (pass == 0) mpc.fast_begin();
+		for (int pass = 0;; pass++) {
+			const bool fast = pass == 0 || mpc.rerun_regions();
+			if (fast) mpc.fast_begin();
 			lt_q_base3(mpc, dg, B, qd, lt);
-			if (pass == 1 || mpc.fast_end()) break;
+			if (!fast || mpc.fast_end()) break;
 		}
 		std::vector<uint64_t> ok;
 		mpc.open(lt, 0, B, ok);
@@ -640,8 +646,9 @@ static void mask_reject(MPC& mpc, const Masks& cand, size_t B,
 	std::vector<SShare> G, rho(B), Y(B), s;
 	for (size_t k = 0; k < B; k++) rho[k] = mpc.shared_random();
 	auto bitf = [&](size_t k, int j) -> SShare { return cand.bits[j][k]; };
-	for (int pass = 0; pass < 2; pass++) {
-		if (pass == 0) mpc.fast_begin();
+	for (int pass = 0;; pass++) {
+		const bool fast = pass == 0 || mpc.rerun_regions();
+		if (fast) mpc.fast_begin();
 		if (LOWK > 0) cmp_tree(mpc, a, idx, LOWK, bitf, G, nullptr);
 		else G.assign(B, cst(0));
 		for (size_t k = 0; k < B; k++) {
@@ -650,7 +657,7 @@ static void mask_reject(MPC& mpc, const Masks& cand, size_t B,
 			Y[k] = L + cst(1) - G[k];
 		}
 		mpc.mul(rho, Y, s);
-		if (pass == 1 || mpc.fast_end()) break;
+		if (!fast || mpc.fast_end()) break;
 	}
 	mpc.open(s, 0, B, opened);
 }
@@ -901,7 +908,11 @@ static int check_bound(MPC& mpc,
 	} rc { mpc, mpc.rounds(), mpc.products() };
 	int result = 0;
 	if (!check_bound_core(mpc, true, result, v, S, lo, hi, xbits, m, pos)) {
-		check_bound_core(mpc, false, result, v, S, lo, hi, xbits, m, pos);
+		if (mpc.rerun_regions()) {
+			while (!check_bound_core(mpc, true, result, v, S, lo, hi, xbits, m, pos)) {}
+		} else {
+			check_bound_core(mpc, false, result, v, S, lo, hi, xbits, m, pos);
+		}
 	}
 	pos += v.size();
 	return result;

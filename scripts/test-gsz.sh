@@ -3,12 +3,16 @@
 # security with abort): test-gsz.sh [ciphertexts = 4]
 #   - honest trustees at n = 3, 4, 5, 7 (t = 1, 1, 2, 3): every party's
 #     plaintexts correct, every decryption proof verifying;
-#   - at n = 5 (t = 2), party 2 (or the king, party 0) deviating: a wrong
-#     share in every product (mul), a wrong reconstruction by the king
-#     (king), a wrong share in every opening (open), an inconsistent random
-#     dealing (deal), different messages to different parties in a
-#     broadcast (bcast). No honest party may output a wrong plaintext; each
-#     must abort or, where the deviation is harmless, finish correctly.
+#   - a party deviating actively (milestone 1: abort): a wrong share in
+#     every product (mul), a wrong reconstruction by the king (king), a
+#     wrong share in every opening (open), an inconsistent random dealing
+#     (deal). No honest party may output a wrong plaintext; each must abort
+#     or, where the deviation is harmless, finish correctly;
+#   - a party failing by omission (milestone 2b: guaranteed output
+#     delivery): different messages to different parties in a broadcast
+#     (bcast), crashing or going silent at a given round, as the king
+#     (party 0) or not, at n = 3, 5, 7. Every honest party must finish
+#     correctly.
 # Exits non-zero if any case fails.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -25,22 +29,28 @@ for n in 3 4 5 7; do
     if [ "$ok" = "$n" ] && [ "$verified" = "$n" ]; then echo "honest, n = $n: PASS"
     else echo "honest, n = $n: FAIL ($ok of $n correct, $verified verified)"; fail=1; fi
 done
-for c in 2:mul 0:king 2:open 2:deal 2:bcast; do
+# n:party:mode:expected, expected "abort" (no honest party outputs anything
+# wrong; each aborts or finishes correctly) or "god" (every honest party
+# finishes correctly)
+for c in 5:2:mul:abort 5:0:king:abort 5:2:open:abort 5:2:deal:abort \
+         5:2:bcast:god 5:2:crash@60:god 5:2:crash@3000:god 5:2:silent@6000:god \
+         5:0:crash@3000:god 5:0:silent@200:god 3:1:crash@2000:god 7:3:silent@4000:god; do
+    IFS=: read -r n cheater mode expect <<< "$c"
     rm -f out*.txt
-    KARUTA_CHEAT=$c KARUTA_TIMEOUT=20 "$root/scripts/run-trustees.sh" 5 "$nct" 15400 > /dev/null 2>&1
-    cheater=${c%%:*}
+    KARUTA_CHEAT=$cheater:$mode KARUTA_TIMEOUT=5 "$root/scripts/run-trustees.sh" "$n" "$nct" 15400 > /dev/null 2>&1
     wrong=0; aborted=0; correct=0
-    for p in 0 1 2 3 4; do
+    for ((p = 0; p < n; p++)); do
         [ "$p" = "$cheater" ] && continue
         f=out$p.txt
         if grep -q "PLAINTEXT MISMATCH\|PROOF REJECTED\|A WRONG PLAINTEXT VERIFIED" "$f"; then wrong=$((wrong + 1))
         elif grep -q "ABORT" "$f"; then aborted=$((aborted + 1))
         elif grep -q "all plaintexts correct" "$f"; then correct=$((correct + 1)); fi
     done
-    if [ $wrong = 0 ] && [ $((aborted + correct)) = 4 ]; then
-        echo "party ${c/:/ deviating: }: PASS ($aborted honest parties aborted, $correct finished correctly)"
+    honest=$((n - 1))
+    if [ $wrong = 0 ] && { [ "$expect" = abort ] && [ $((aborted + correct)) = $honest ] || [ $correct = $honest ]; }; then
+        echo "n = $n, party $cheater deviating ($mode): PASS ($expect: $aborted honest parties aborted, $correct finished correctly)"
     else
-        echo "party ${c/:/ deviating: }: FAIL ($wrong wrong, $aborted aborted, $correct correct)"; fail=1
+        echo "n = $n, party $cheater deviating ($mode): FAIL ($expect: $wrong wrong, $aborted aborted, $correct correct)"; fail=1
     fi
 done
 exit $fail
