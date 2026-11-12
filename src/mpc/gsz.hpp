@@ -213,8 +213,8 @@ class GszMPC : public MPC {
 	size_t rx_cap = 0;	/* for the next xchg: the most bytes accepted, if not symmetric */
 
 	/* Echo broadcast with abort: got[s] is what s sent, and every honest
-	 * party that does not abort got the same. */
-	void bcast(const octetStream& mine, std::vector<octetStream>& got) {
+	 * party that does not abort got the same. Only for setting up the PKI. */
+	void echo_bcast(const octetStream& mine, std::vector<octetStream>& got) {
 		std::vector<octetStream> out(n, mine), r1, r2;
 		xchg(out, r1);
 		r1[me] = mine;
@@ -234,6 +234,184 @@ class GszMPC : public MPC {
 			}
 		}
 		got = r1;
+	}
+
+	/* Signing keys for the broadcast: Ed25519 per party. The public keys are
+	 * exchanged at setup and checked to be the same at every party (a
+	 * deployment would fix this PKI in advance). */
+	unsigned char sign_sk[crypto_sign_SECRETKEYBYTES];
+	std::vector<std::array<unsigned char, crypto_sign_PUBLICKEYBYTES>> sign_pk;
+	uint64_t bc_session = 0;
+	size_t st_bcasts = 0;
+
+	void pki_setup() {
+		std::array<unsigned char, crypto_sign_PUBLICKEYBYTES> pk;
+		crypto_sign_keypair(pk.data(), sign_sk);
+		octetStream o;
+		o.append(pk.data(), pk.size());
+		std::vector<octetStream> got;
+		echo_bcast(o, got);
+		sign_pk.assign(n, pk);
+		for (int i = 0; i < n; i++) {
+			if (got[i].get_length() != pk.size()) abort_with("a malformed signing key");
+			memcpy(sign_pk[i].data(), got[i].get_data(), pk.size());
+		}
+	}
+
+	typedef std::array<unsigned char, crypto_sign_BYTES> Sig;
+
+	void ds_digest(unsigned char h[32], uint64_t sess, uint32_t s, const std::string& m) const {
+		crypto_hash_sha256_state st;
+		crypto_hash_sha256_init(&st);
+		crypto_hash_sha256_update(&st, (const unsigned char *) "karuta/gsz/ds", 13);
+		crypto_hash_sha256_update(&st, (const unsigned char *) &sess, 8);
+		crypto_hash_sha256_update(&st, (const unsigned char *) &s, 4);
+		crypto_hash_sha256_update(&st, (const unsigned char *) m.data(), m.size());
+		crypto_hash_sha256_final(&st, h);
+	}
+
+	struct DsEntry {
+		uint32_t s;
+		std::string m;
+		std::vector<std::pair<uint32_t, Sig>> chain;
+	};
+
+	static void put32(octetStream& o, uint32_t v) {
+		o.append((const octet *) &v, 4);
+	}
+
+	/* Broadcast (Dolev-Strong, with signatures; t + 1 rounds, any t < n):
+	 * every party broadcasts its message, at most maxlen bytes. Afterwards
+	 * every honest party has the same got[s] for every sender s, s's message
+	 * if s is honest; none[s] is set, and got[s] empty, at every honest party
+	 * alike when s sent no valid message or two different ones. In round r a
+	 * party accepts a message of s that carries r valid signatures of
+	 * distinct parties, s's first, and, if r <= t, relays it with its own
+	 * signature added; a message accepted by an honest party in round t + 1
+	 * carries an honest signature, so every honest party accepted it by then.
+	 * At most two messages per sender are kept and relayed: two prove that it
+	 * equivocated. */
+	void bcast(const octetStream& mine, std::vector<octetStream>& got,
+			std::vector<char> *none = nullptr, size_t maxlen = 0) {
+		const uint64_t sess = bc_session++;
+		st_bcasts++;
+		if (maxlen == 0) maxlen = mine.get_length();
+		std::vector<std::vector<std::string>> acc(n);
+		std::vector<DsEntry> pend;
+		{
+			DsEntry e;
+			e.s = me;
+			e.m.assign((const char *) mine.get_data(), mine.get_length());
+			unsigned char h[32];
+			ds_digest(h, sess, me, e.m);
+			Sig sg;
+			crypto_sign_detached(sg.data(), nullptr, h, 32, sign_sk);
+			e.chain.push_back({ (uint32_t) me, sg });
+			acc[me].push_back(e.m);
+			pend.push_back(e);
+		}
+		/* the most bytes a party may send in a round: two messages per sender */
+		const size_t ent = 12 + maxlen + (size_t) (t + 1) * (4 + crypto_sign_BYTES);
+		for (int r = 1; r <= t + 1; r++) {
+			std::vector<octetStream> out(n), in;
+			octetStream bundle;
+			put32(bundle, pend.size());
+			for (auto& e : pend) {
+				put32(bundle, e.s);
+				put32(bundle, e.m.size());
+				bundle.append((const octet *) e.m.data(), e.m.size());
+				put32(bundle, e.chain.size());
+				for (auto& c : e.chain) {
+					put32(bundle, c.first);
+					bundle.append(c.second.data(), c.second.size());
+				}
+			}
+			for (int j = 0; j < n; j++) out[j] = bundle;
+			if (cheat == "bcast" && r == 1) {
+				/* equivocate: another message of the same length to the
+				 * next party */
+				DsEntry e = pend[0];
+				if (e.m.empty()) e.m.push_back('!');
+				else e.m[0] ^= 1;
+				unsigned char h[32];
+				ds_digest(h, sess, me, e.m);
+				crypto_sign_detached(e.chain[0].second.data(), nullptr, h, 32, sign_sk);
+				octetStream b2;
+				put32(b2, 1);
+				put32(b2, e.s);
+				put32(b2, e.m.size());
+				b2.append((const octet *) e.m.data(), e.m.size());
+				put32(b2, 1);
+				put32(b2, e.chain[0].first);
+				b2.append(e.chain[0].second.data(), crypto_sign_BYTES);
+				out[(me + 1) % n] = b2;
+			}
+			rx_cap = 4 + 2 * (size_t) n * ent + 64;
+			xchg(out, in);
+			pend.clear();
+			for (int j = 0; j < n; j++) {
+				if (j == me) continue;
+				const octet *p = in[j].get_data();
+				const size_t len = in[j].get_length();
+				size_t pos = 0;
+				auto get32 = [&](uint32_t& v) {
+					if (pos + 4 > len) return false;
+					memcpy(&v, p + pos, 4);
+					pos += 4;
+					return true;
+				};
+				uint32_t cnt;
+				if (!get32(cnt)) continue;
+				for (uint32_t k = 0; k < cnt && k < 2 * (uint32_t) n; k++) {
+					DsEntry e;
+					uint32_t ml, cl;
+					if (!get32(e.s) || !get32(ml) || ml > maxlen || pos + ml > len) break;
+					e.m.assign((const char *) p + pos, ml);
+					pos += ml;
+					if (!get32(cl) || cl > (uint32_t) n) break;
+					bool ok = cl == (uint32_t) r && e.s < (uint32_t) n;
+					std::vector<char> seen(n, 0);
+					for (uint32_t c = 0; c < cl; c++) {
+						uint32_t who;
+						Sig sg;
+						if (!get32(who) || pos + crypto_sign_BYTES > len) { ok = false; cl = 0; break; }
+						memcpy(sg.data(), p + pos, crypto_sign_BYTES);
+						pos += crypto_sign_BYTES;
+						if (who >= (uint32_t) n || seen[who] || (c == 0 && who != e.s)) ok = false;
+						else seen[who] = 1;
+						e.chain.push_back({ who, sg });
+					}
+					if (!ok || seen[me]) continue;
+					auto& a = acc[e.s];
+					if (a.size() >= 2 || std::find(a.begin(), a.end(), e.m) != a.end()) continue;
+					unsigned char h[32];
+					ds_digest(h, sess, e.s, e.m);
+					for (auto& c : e.chain) {
+						if (crypto_sign_verify_detached(c.second.data(), h, 32, sign_pk[c.first].data()) != 0) {
+							ok = false;
+							break;
+						}
+					}
+					if (!ok) continue;
+					a.push_back(e.m);
+					if (r <= t) {
+						Sig sg;
+						crypto_sign_detached(sg.data(), nullptr, h, 32, sign_sk);
+						e.chain.push_back({ (uint32_t) me, sg });
+						pend.push_back(e);
+					}
+				}
+			}
+		}
+		got.assign(n, octetStream());
+		if (none) none->assign(n, 0);
+		for (int s = 0; s < n; s++) {
+			if (acc[s].size() == 1) {
+				got[s].append((const octet *) acc[s][0].data(), acc[s][0].size());
+			} else if (none) {
+				(*none)[s] = 1;
+			}
+		}
 	}
 
 	/*------------------------------------------------------------------------*/
@@ -450,7 +628,8 @@ class GszMPC : public MPC {
 			o.append(h, sizeof(h));
 		}
 		std::vector<octetStream> got;
-		bcast(o, got);
+		std::vector<char> none;
+		bcast(o, got, &none);
 		commits.assign(n, std::vector<std::array<unsigned char, 32>>(k));
 		for (int i = 0; i < n; i++) {
 			if (got[i].get_length() != 32 * k) abort_with("malformed coin commitments");
@@ -465,7 +644,8 @@ class GszMPC : public MPC {
 		octetStream o;
 		o.append(my_seeds[cpos].data(), 32);
 		std::vector<octetStream> got;
-		bcast(o, got);
+		std::vector<char> none;
+		bcast(o, got, &none);
 		crypto_hash_sha256_state st;
 		crypto_hash_sha256_init(&st);
 		const uint64_t ctr = coin_ctr++;
@@ -760,6 +940,7 @@ public:
 		}
 		const char *c = getenv("KARUTA_CHEAT");
 		if (c && atoi(c) == me && strchr(c, ':')) cheat = strchr(c, ':') + 1;
+		pki_setup();
 	}
 
 	const char *name() const {
@@ -832,9 +1013,10 @@ public:
 	std::string stats() const {
 		char b[512];
 		snprintf(b, sizeof(b), "gsz: n = %d, t = %d, king %d; %zu rounds; %zu products, "
-				"%zu checks covering %zu (%zu rounds, %.0f ms); %zu values opened; sent %.1f MB",
+				"%zu checks covering %zu (%zu rounds, %.0f ms); %zu values opened; %zu broadcasts "
+				"(Dolev-Strong, %d rounds each); sent %.1f MB",
 				n, t, king, st_rounds, st_products, st_checks, st_checked,
-				st_check_rounds, check_ms, st_opened, st_sent / 1e6);
+				st_check_rounds, check_ms, st_opened, st_bcasts, t + 1, st_sent / 1e6);
 		return b;
 	}
 };

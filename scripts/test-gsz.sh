@@ -6,7 +6,8 @@
 #   - at n = 5 (t = 2), party 2 (or the king, party 0) deviating: a wrong
 #     share in every product (mul), a wrong reconstruction by the king
 #     (king), a wrong share in every opening (open), an inconsistent random
-#     dealing (deal). No honest party may output a wrong plaintext; each
+#     dealing (deal), different messages to different parties in a
+#     broadcast (bcast). No honest party may output a wrong plaintext; each
 #     must abort or, where the deviation is harmless, finish correctly.
 # Exits non-zero if any case fails.
 set -u
@@ -24,7 +25,7 @@ for n in 3 4 5 7; do
     if [ "$ok" = "$n" ] && [ "$verified" = "$n" ]; then echo "honest, n = $n: PASS"
     else echo "honest, n = $n: FAIL ($ok of $n correct, $verified verified)"; fail=1; fi
 done
-for c in 2:mul 0:king 2:open 2:deal; do
+for c in 2:mul 0:king 2:open 2:deal 2:bcast; do
     rm -f out*.txt
     KARUTA_CHEAT=$c KARUTA_TIMEOUT=20 "$root/scripts/run-trustees.sh" 5 "$nct" 15400 > /dev/null 2>&1
     cheater=${c%%:*}
