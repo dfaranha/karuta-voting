@@ -3,9 +3,13 @@
 # security with abort): test-gsz.sh [ciphertexts = 4]
 #   - honest trustees at n = 3, 4, 5, 7 (t = 1, 1, 2, 3): every party's
 #     plaintexts correct, every decryption proof verifying;
-#   - a party deviating in a way still handled by aborting (milestone 3, the
-#     verifiable system): a wrong share in every opening, also broadcast as
-#     its share (openshare), an inconsistent random dealing (deal). No honest party may output a wrong plaintext;
+#   - a party deviating in a way still handled by aborting (milestone 3b,
+#     the verifiable system): a wrong share in every opening, also
+#     broadcast as its share (openshare);
+#   - inconsistent dealings (milestone 3a): an inconsistent random dealing
+#     accounted for as dealt (deal) or hidden behind a consistent account
+#     (dealhide), the king's inconsistent [e]_t, recorded (kingdeal) or
+#     hidden (kingdealhide); No honest party may output a wrong plaintext;
 #     each must abort or, where the deviation is harmless, finish correctly;
 #   - a party deviating in products (milestone 2c: guaranteed output
 #     delivery): a wrong share in every product, recorded as sent (mul) or
@@ -39,7 +43,8 @@ done
 # n:party:mode:expected[:party2:mode2], expected "abort" (no honest party
 # outputs anything wrong; each aborts or finishes correctly) or "god" (every
 # honest party finishes correctly); party2 deviates too (KARUTA_CHEAT2)
-for c in 5:2:openshare:abort 5:2:deal:abort \
+for c in 5:2:openshare:abort \
+         5:2:deal:god 5:2:dealhide:god 7:3:dealhide:god 5:0:kingdeal:god 5:0:kingdealhide:god \
          5:2:open:god 3:1:open:god 7:3:open:god 5:2:openflag:god 7:0:openflag:god \
          5:2:mul:god 5:2:mulhide:god 5:0:king:god 3:1:mulhide:god 7:3:mulhide:god \
          5:2:bcast:god 5:2:crash@60:god 5:2:crash@3000:god 5:2:silent@6000:god \

@@ -742,20 +742,34 @@ class GszMPC : public MPC {
 	/* Rand and DoubleRand: B dealings per party not in Corr, each of `width`
 	 * values (1 for Rand; 2 for DoubleRand: degree t and 2t, one secret),
 	 * zero at the parties the dealer is in dispute with; Corr's dealings are
-	 * all zero. Repeated until no new dispute arises in the round (a silent
-	 * or malformed dealer), so that every honest party uses the same
-	 * dealings. from[i][b * width + w]. */
+	 * all zero. The dealings are checked before use ([57] Verify-Sharing,
+	 * with the dispute resolved from broadcast values): every dealer also
+	 * deals two random masks; after a coin, every party broadcasts its
+	 * shares of two random combinations (each with a mask) of every dealer's
+	 * dealings, and every dealer the same combinations of what it dealt to
+	 * every party. A dealer whose own combinations are not valid sharings
+	 * (degree t, degree 2t with the same secret, zero at the parties in
+	 * dispute with it) is in Corr; a receiver that disagrees with a valid
+	 * dealer is in dispute with it. The round is repeated until nothing
+	 * changes (no dispute, no silent or malformed dealer), so that every
+	 * honest party uses the same dealings, all consistent. from[i][b * width
+	 * + w] (masks not included). */
 	void deal_round(size_t B, bool dbl, std::vector<std::vector<Field>>& from,
 			std::vector<std::vector<Field>> *dealt = nullptr) {
-		const size_t w = dbl ? 2 : 1;
+		const size_t w = dbl ? 2 : 1, BM = B + 2;	/* with the two masks */
 		for (;;) {
+			const size_t e0 = epoch;
 			std::vector<octetStream> out(n), in;
-			std::vector<std::vector<Field>> to(n, std::vector<Field>(w * B));
+			std::vector<std::vector<Field>> to(n, std::vector<Field>(w * BM));
 			std::vector<Field> s1, s2;
-			for (size_t b = 0; b < B; b++) {
+			/* deal: an inconsistent dealing, accounted for as dealt;
+			 * dealhide: one wrong share sent, the right one accounted for */
+			Field hidden;
+			for (size_t b = 0; b < BM; b++) {
 				const Field sec = frand(G);
 				deal(sec, t, s1, &disp[me]);
 				if (cheat == "deal" && b == 0) s1[(me + 1) % n] = fadd(s1[(me + 1) % n], u64_to_field(1));
+				if (cheat == "dealhide" && b == 0) hidden = s1[(me + 1) % n];
 				if (dbl) deal(sec, 2 * t, s2, &disp[me]);
 				for (int j = 0; j < n; j++) {
 					to[j][w * b] = s1[j];
@@ -763,19 +777,105 @@ class GszMPC : public MPC {
 				}
 			}
 			for (int j = 0; j < n; j++) {
-				if (talks(j)) pack(out[j], to[j]);
+				if (!talks(j)) continue;
+				if (cheat == "dealhide" && j == (me + 1) % n) {
+					std::vector<Field> bad(to[j]);
+					bad[0] = fadd(hidden, u64_to_field(1));
+					pack(out[j], bad);
+				} else pack(out[j], to[j]);
 			}
 			xchg(out, in);
 			from.assign(n, std::vector<Field>());
 			for (int i = 0; i < n; i++) {
 				if (i == me) from[i] = to[me];
-				else if (corr[i]) from[i].assign(w * B, Field());
-				else unpack(in[i], w * B, from[i], i);
+				else if (corr[i]) from[i].assign(w * BM, Field());
+				else unpack(in[i], w * BM, from[i], i);
 			}
-			if (!sync()) {
-				if (dealt) dealt->swap(to);
-				return;
+			/* the check: two combinations per dealer, each with a mask */
+			unsigned char seed[32];
+			coin(seed);
+			if (epoch != e0) continue;
+			PRNG R;
+			R.SetSeed(seed);
+			std::vector<std::vector<Field>> rho(2, std::vector<Field>(B));
+			for (int r = 0; r < 2; r++) {
+				for (size_t b = 0; b < B; b++) rho[r][b] = frand(R);
 			}
+			/* mine: [c: received, per dealer d, combination r, width w][D:
+			 * dealt, per combination r, width w, recipient j] */
+			const size_t nc = (size_t) n * 2 * w, nd = 2 * w * (size_t) n;
+			std::vector<Field> msg(nc + nd);
+			for (int d = 0; d < n; d++) {
+				for (int r = 0; r < 2; r++) {
+					for (size_t v = 0; v < w; v++) {
+						Field acc = from[d][w * (B + r) + v];
+						for (size_t b = 0; b < B; b++) acc = fadd(acc, fmul(rho[r][b], from[d][w * b + v]));
+						msg[(d * 2 + r) * w + v] = acc;
+					}
+				}
+			}
+			for (int r = 0; r < 2; r++) {
+				for (size_t v = 0; v < w; v++) {
+					for (int j = 0; j < n; j++) {
+						Field acc = to[j][w * (B + r) + v];
+						for (size_t b = 0; b < B; b++) acc = fadd(acc, fmul(rho[r][b], to[j][w * b + v]));
+						msg[nc + (r * w + v) * n + j] = acc;
+					}
+				}
+			}
+			octetStream o;
+			pack(o, msg);
+			std::vector<octetStream> got;
+			std::vector<char> none;
+			bcast(o, got, &none, packed_bytes(nc + nd));
+			if (epoch != e0) continue;
+			std::vector<std::vector<Field>> V(n);
+			std::vector<char> A(n, 0);
+			for (int i = 0; i < n; i++) {
+				if (corr[i]) continue;
+				if (i == me) { V[i] = msg; A[i] = 1; continue; }
+				if (!unpack_bcast(got[i], nc + nd, V[i])) { make_corr(i); continue; }
+				A[i] = 1;
+			}
+			if (epoch != e0) continue;
+			const std::vector<std::vector<char>> disp0(disp);
+			std::vector<char> all(n, 1);
+			for (int d = 0; d < n; d++) {
+				if (!A[d]) continue;
+				bool dok = true;
+				for (int r = 0; r < 2 && dok; r++) {
+					std::vector<Field> dv1(n), dv2(n);
+					for (int j = 0; j < n; j++) {
+						dv1[j] = V[d][nc + (r * w + 0) * n + j];
+						if (dbl) dv2[j] = V[d][nc + (r * w + 1) * n + j];
+						if (j != d && disp0[d][j] && !(dv1[j] == Field() && dv2[j] == Field())) dok = false;
+					}
+					if (dbl) {
+						Field s2;
+						for (int i = 0; i <= 2 * t; i++) s2 = fadd(s2, fmul(lag_2t[i], dv2[i]));
+						if (!on_poly(dv1, all, t, true, s2) || !on_poly(dv2, all, 2 * t)) dok = false;
+					} else if (!on_poly(dv1, all, t)) dok = false;
+				}
+				if (!dok) { make_corr(d); continue; }
+				for (int j = 0; j < n; j++) {
+					if (j == d || !A[j]) continue;
+					bool same = true;
+					for (int r = 0; r < 2; r++) {
+						for (size_t v = 0; v < w; v++) {
+							if (!(V[j][(d * 2 + r) * w + v] == V[d][nc + (r * w + v) * n + j])) same = false;
+						}
+					}
+					if (same) continue;
+					if (!disp0[d][j]) dispute(d, j);
+					else make_corr(j);	/* it got nothing from d: its combination must be 0 */
+				}
+			}
+			if (epoch != e0) continue;
+			/* drop the masks */
+			for (int i = 0; i < n; i++) from[i].resize(w * B);
+			for (int j = 0; j < n; j++) to[j].resize(w * B);
+			if (dealt) dealt->swap(to);
+			return;
 		}
 	}
 
@@ -1070,10 +1170,18 @@ class GszMPC : public MPC {
 				for (int i = 0; i <= 2 * t; i++) ev = fadd(ev, fmul(lag_2t[i], sh[i][j]));
 				if (cheat == "king" && j == 0) ev = fadd(ev, u64_to_field(1));
 				deal(ev, t, d, &disp[me]);
+				/* kingdeal: an inconsistent [e]_t, recorded as dealt */
+				if (cheat == "kingdeal" && j == 0) d[(me + 1) % n] = fadd(d[(me + 1) % n], u64_to_field(1));
 				for (int i = 0; i < n; i++) to[i][j] = d[i];
 			}
 			for (int i = 0; i < n; i++) {
-				if (talks(i)) pack(out2[i], to[i]);
+				if (!talks(i)) continue;
+				/* kingdealhide: one wrong share sent, the right one recorded */
+				if (cheat == "kingdealhide" && i == (me + 1) % n && m > 0) {
+					std::vector<Field> bad(to[i]);
+					bad[0] = fadd(bad[0], u64_to_field(1));
+					pack(out2[i], bad);
+				} else pack(out2[i], to[i]);
 			}
 			mine = to[me];
 			if (rb) {
@@ -1267,7 +1375,7 @@ class GszMPC : public MPC {
 			for (int i = 0; i < n; i++) {
 				if (A[i]) sv[i] = B[i][k];
 			}
-			if (!on_poly(sv, A, t)) abort_with("an inconsistent sharing opened: finding its culprit needs the verifiable system (milestone 3)");
+			if (!on_poly(sv, A, t)) abort_with("an inconsistent sharing opened (a party misreporting its share): finding it needs the verifiable system (milestone 3b)");
 		}
 		for (int f = 0; f < n; f++) {
 			if (!A[f] || !fl[f]) continue;
@@ -1522,7 +1630,7 @@ class GszMPC : public MPC {
 			if (A[i]) { va[i] = v[i][0]; vb[i] = v[i][1]; }
 		}
 		if (!on_poly(va, A, t) || !on_poly(vb, A, t)) {
-			abort_with("an inconsistent input sharing: finding its culprit needs the verifiable system (milestone 3)");
+			abort_with("an inconsistent input sharing (a party misreporting its share): finding it needs the verifiable system (milestone 3b)");
 		}
 		/* local relations of every party */
 		for (int i = 0; i < n; i++) {
@@ -1619,9 +1727,9 @@ class GszMPC : public MPC {
 	 * e and o agree with each party's (else a dispute), and its o is a
 	 * sharing of 0, zero at the parties in dispute with it, equal at Corr to
 	 * the e it reconstructed (else it is in Corr). Returns 1 if all hold, -1
-	 * once something was identified (or corr or disp changed). An
-	 * inconsistent x (from an earlier segment) or r~ (a bad Rand dealing:
-	 * Check-Rand) is not handled yet: this party aborts. */
+	 * once something was identified (or corr or disp changed). Every
+	 * dealing is checked when dealt, so an inconsistent x or r~ means a
+	 * party misreporting its share (milestone 3b): this party aborts. */
 	int check_refresh() {
 		if (pref.m == 0) return 1;
 		const size_t e0 = epoch, m = pref.m;
@@ -1685,10 +1793,13 @@ class GszMPC : public MPC {
 			if (A[i]) { vx[i] = v[i][F_X]; vr[i] = v[i][F_R]; }
 		}
 		if (!on_poly(vx, A, t)) {
-			abort_with("an inconsistent input sharing: finding its culprit needs the verifiable system (milestone 3)");
+			abort_with("an inconsistent input sharing (a party misreporting its share): finding it needs the verifiable system (milestone 3b)");
 		}
 		std::vector<char> all(n, 1);
-		if (!on_poly(vr, all, t)) abort_with("an inconsistent random sharing in Refresh: Check-Rand is not implemented");
+		/* every dealing was checked when dealt (deal_round): an inconsistent
+		 * r~ means a party misreports its share, which only the verifiable
+		 * system can show (milestone 3b) */
+		if (!on_poly(vr, all, t)) abort_with("a party misreports its share: finding it needs the verifiable system (milestone 3b)");
 		bool fine = true;
 		/* every party's own relations */
 		for (int i = 0; i < n; i++) {
@@ -1732,6 +1843,90 @@ class GszMPC : public MPC {
 		return 1;
 	}
 
+	/* The king's dealings of [e]_t in a segment ([57] Verify-Sharing for the
+	 * sharings Pking deals): the king deals a random mask (zero at the
+	 * parties in dispute with it); after a coin, every party broadcasts its
+	 * share of the mask plus a random combination of every e_t it got, and
+	 * the king the same combination of what it dealt to every party. A king
+	 * whose combination is not a sharing of degree t, zero at the parties in
+	 * dispute with it, is in Corr; a party that disagrees with a valid king
+	 * is in dispute with it (a party in dispute with it, which got nothing,
+	 * must have 0). Returns 1 if all hold, -1 once something was
+	 * identified. */
+	int check_king_dealings(const std::vector<const RecBuf *>& rbs, int kk) {
+		const size_t e0 = epoch;
+		if (kk < 0 || corr[kk]) return -1;
+		/* the mask */
+		std::vector<octetStream> out(n), in;
+		std::vector<Field> mk;
+		if (me == kk) {
+			deal(frand(G), t, mk, &disp[me]);
+			for (int j = 0; j < n; j++) {
+				if (talks(j)) pack(out[j], { mk[j] });
+			}
+		}
+		rx_cap = packed_bytes(1) + 64;
+		xchg(out, in);
+		Field my_mask;
+		if (me == kk) my_mask = mk[me];
+		else if (!disp[me][kk]) {
+			std::vector<Field> v;
+			unpack(in[kk], 1, v, kk);
+			my_mask = v[0];
+		}
+		unsigned char seed[32];
+		coin(seed);
+		if (epoch != e0) return -1;
+		PRNG R;
+		R.SetSeed(seed);
+		Field E = my_mask;
+		std::vector<Field> kv(n);
+		if (me == kk) kv = mk;
+		for (const RecBuf *rb : rbs) {
+			for (size_t i = 0; i < rb->m; i++) {
+				const Field rho = frand(R);
+				E = fadd(E, fmul(rho, rb->sc[T_SC * i + T_ET]));
+				if (me == kk && !rb->kk.empty()) {
+					for (int j = 0; j < n; j++) kv[j] = fadd(kv[j], fmul(rho, rb->kk[(2 * i + 1) * n + j]));
+				}
+			}
+		}
+		std::vector<Field> msg(1 + n);
+		msg[0] = E;
+		if (me == kk) std::copy(kv.begin(), kv.end(), msg.begin() + 1);
+		octetStream o;
+		pack(o, msg);
+		std::vector<octetStream> got;
+		std::vector<char> none;
+		bcast(o, got, &none, packed_bytes(1 + n));
+		if (epoch != e0) return -1;
+		std::vector<std::vector<Field>> V(n);
+		std::vector<char> A(n, 0);
+		for (int i = 0; i < n; i++) {
+			if (corr[i]) continue;
+			if (i == me) { V[i] = msg; A[i] = 1; continue; }
+			if (!unpack_bcast(got[i], 1 + n, V[i])) { make_corr(i); continue; }
+			A[i] = 1;
+		}
+		if (epoch != e0) return -1;
+		if (!A[kk]) return -1;
+		const std::vector<std::vector<char>> disp0(disp);
+		std::vector<Field> kd(V[kk].begin() + 1, V[kk].end());
+		bool kok = kd[kk] == V[kk][0];
+		for (int j = 0; j < n; j++) {
+			if (j != kk && disp0[kk][j] && !(kd[j] == Field())) kok = false;
+		}
+		std::vector<char> all(n, 1);
+		if (!on_poly(kd, all, t)) kok = false;
+		if (!kok) { make_corr(kk); return -1; }
+		for (int j = 0; j < n; j++) {
+			if (j == kk || !A[j] || V[j][0] == kd[j]) continue;
+			if (!disp0[kk][j]) dispute(kk, j);
+			else make_corr(j);
+		}
+		return epoch == e0 ? 1 : -1;
+	}
+
 	/* The check of the pending products, its R repetitions in lockstep (one
 	 * coin per stage expanded for all of them, one king round per level, one
 	 * opening at the end): 1 if right, -1 if a cheater or a dispute was
@@ -1740,6 +1935,7 @@ class GszMPC : public MPC {
 			const RecBuf& qr, int Rn) {
 		const size_t m = qr.m, e0 = epoch;
 		const int kk = qr.king;
+		std::deque<RecBuf> level_rbs;	/* the check's own products, for the dealing check */
 		/* De-Linearization, with independent rho_i from one coin */
 		unsigned char seed[32];
 		coin(seed);
@@ -1789,7 +1985,8 @@ class GszMPC : public MPC {
 			}
 			/* inner products of every repetition, one king round */
 			std::vector<Field> got;
-			RecBuf rb;
+			level_rbs.emplace_back();
+			RecBuf& rb = level_rbs.back();
 			inner_products(ax, ay, got, &rb, true);
 			if (epoch != e0) return -1;
 			unsigned char ls[32];
@@ -1888,6 +2085,15 @@ class GszMPC : public MPC {
 			op.push_back(fa[r]);
 			op.push_back(fb[r]);
 			op.push_back(vt[r][T_Z]);
+		}
+		/* every [e]_t the king dealt in this segment must be consistent before
+		 * anything made with them is opened */
+		{
+			std::vector<const RecBuf *> all_rb = { &qr };
+			for (auto& x2 : level_rbs) all_rb.push_back(&x2);
+			all_rb.push_back(&rb);
+			const int c = check_king_dealings(all_rb, kk);
+			if (c < 0 || epoch != e0) return -1;
 		}
 		std::vector<Field> fin;
 		open_raw(op, fin);
