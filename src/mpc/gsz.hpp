@@ -1582,7 +1582,7 @@ class GszMPC : public MPC {
 	 * dealer, or to a dealer and a receiver in dispute. Returns -1 once
 	 * something was identified. An inconsistent alpha or beta comes from an
 	 * earlier segment: finding its culprit needs the verifiable system
-	 * (milestone 3), so this party aborts. */
+	 * (milestone 3b), so this party aborts. */
 	int check_single_mult(const Field& al, const Field& be, const std::vector<Field>& vt, int kk) {
 		const size_t e0 = epoch, w = 2 + W();
 		std::vector<Field> mine(w);
