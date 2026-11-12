@@ -71,6 +71,7 @@
 #include <array>
 #include <chrono>
 #include <map>
+#include <deque>
 #include <stdexcept>
 
 class GszMPC : public MPC {
@@ -95,7 +96,7 @@ class GszMPC : public MPC {
 	 * the last sync, to be accused there; and peers still waited for */
 	std::vector<char> accuse, live;
 	size_t region_epoch = 0;
-	size_t st_syncs = 0, st_disputes = 0, st_reruns = 0;
+	size_t st_syncs = 0, st_disputes = 0, st_reruns = 0, st_fault_analyses = 0;
 
 	std::vector<Field> X;			/* x_i = i + 1 */
 	std::vector<std::vector<Field>> M;	/* (t + 1) x n Vandermonde, M[k][i] = x_i^k */
@@ -108,11 +109,93 @@ class GszMPC : public MPC {
 	size_t rpos = 0;
 	std::vector<Field> dbl1, dbl2;		/* ([r]_t, [r]_2t) */
 	size_t dpos = 0;
+	/* Where the double sharings came from, for finding a bad dealer
+	 * (Check-DoubleRand): the element of global index g = dbl_base + i is
+	 * row k of batch b of the refill containing g; refills keep the dealings
+	 * this party received (from) and dealt (to) until no product made with
+	 * them is unchecked. */
+	struct Refill {
+		size_t start, B;
+		std::vector<std::vector<Field>> from, to;	/* [party][2b + w] */
+	};
+	std::deque<Refill> drefills;
+	size_t dbl_base = 0;	/* global index of dbl1[0] */
+
+	const Refill *find_refill(size_t g) const {
+		for (auto& R : drefills) {
+			if (g >= R.start && g < R.start + R.B * (t + 1)) return &R;
+		}
+		return nullptr;
+	}
 	std::vector<Field> bits;
 	size_t bpos = 0;
 
 	/* products made since the last check: shares of x, y, z */
-	std::vector<Field> px, py, pz;
+	/* Transcripts of products ([57] section 4.4), at this party, for finding
+	 * the cheater when their check fails: per product its shares of r_t,
+	 * r_2t, of e_2t as sent, of e_t as received, of z, and the global index
+	 * g of its double sharing; at the king, every party's share of e_2t it
+	 * used and of e_t it dealt; at a relay, what it forwarded for each
+	 * party. Everything is linear in the products, so the check's linear
+	 * maps apply to it as to z. */
+	enum { T_RT, T_R2, T_E2, T_ET, T_Z, T_SC };
+	struct RecBuf {
+		size_t m = 0;
+		int king = -1;
+		size_t epoch0 = 0;		/* the epoch when its products started */
+		std::vector<Field> sc;		/* T_SC per record */
+		std::vector<size_t> g;
+		std::vector<Field> kk;		/* 2n per record at the king, else empty */
+		std::vector<Field> rel;		/* n per record at a relay, else empty */
+		void clear() { m = 0; sc.clear(); g.clear(); kk.clear(); rel.clear(); has_kk = has_rel = false; }
+		/* kk and rel are kept for every record once any record has them
+		 * (zeros for the others) */
+		bool has_kk = false, has_rel = false;
+		void append(const RecBuf& o, int nn) {
+			if (m == 0) king = o.king;
+			const bool okk = !o.kk.empty(), orl = !o.rel.empty();
+			if (okk && !has_kk) { kk.assign(2 * nn * m, Field()); has_kk = true; }
+			if (orl && !has_rel) { rel.assign(nn * m, Field()); has_rel = true; }
+			sc.insert(sc.end(), o.sc.begin(), o.sc.end());
+			g.insert(g.end(), o.g.begin(), o.g.end());
+			if (has_kk) {
+				if (okk) kk.insert(kk.end(), o.kk.begin(), o.kk.end());
+				else kk.resize(kk.size() + 2 * nn * o.m, Field());
+			}
+			if (has_rel) {
+				if (orl) rel.insert(rel.end(), o.rel.begin(), o.rel.end());
+				else rel.resize(rel.size() + nn * o.m, Field());
+			}
+			m += o.m;
+		}
+	};
+
+	/* Transcripts of Refresh ([57] section 4.3): per value its shares of x,
+	 * x~, r~, of e as sent to the king (parties in T), of o as received;
+	 * at the king, every party's e it used and o it dealt (2n). */
+	enum { F_X, F_XT, F_R, F_E, F_O, F_SC };
+	struct RefBuf {
+		size_t m = 0;
+		int king = -1;
+		bool has_kv = false;
+		std::vector<Field> sc, kv;
+		void clear() { m = 0; sc.clear(); kv.clear(); has_kv = false; }
+		void append(const RefBuf& o, int nn) {
+			if (m == 0) king = o.king;
+			if (!o.kv.empty() && !has_kv) { kv.assign(2 * nn * m, Field()); has_kv = true; }
+			sc.insert(sc.end(), o.sc.begin(), o.sc.end());
+			if (has_kv) {
+				if (!o.kv.empty()) kv.insert(kv.end(), o.kv.begin(), o.kv.end());
+				else kv.resize(kv.size() + 2 * nn * o.m, Field());
+			}
+			m += o.m;
+		}
+	};
+	RefBuf pref;			/* Refreshes since the last check */
+
+	std::vector<Field> px, py;	/* x (as multiplied, refreshed) and y */
+	RecBuf pend;			/* their transcripts, z included */
+	size_t pend_epoch = 0;		/* the epoch when the first of them was made */
 
 	/* coins: my seeds and everyone's commitments, in batches */
 	std::vector<std::array<unsigned char, 32>> my_seeds;
@@ -175,6 +258,7 @@ class GszMPC : public MPC {
 		 * PartialMult): the pools made before are dropped */
 		rnd.clear();
 		rpos = 0;
+		dbl_base += dbl1.size();
 		dbl1.clear();
 		dbl2.clear();
 		dpos = 0;
@@ -643,7 +727,8 @@ class GszMPC : public MPC {
 	 * all zero. Repeated until no new dispute arises in the round (a silent
 	 * or malformed dealer), so that every honest party uses the same
 	 * dealings. from[i][b * width + w]. */
-	void deal_round(size_t B, bool dbl, std::vector<std::vector<Field>>& from) {
+	void deal_round(size_t B, bool dbl, std::vector<std::vector<Field>>& from,
+			std::vector<std::vector<Field>> *dealt = nullptr) {
 		const size_t w = dbl ? 2 : 1;
 		for (;;) {
 			std::vector<octetStream> out(n), in;
@@ -669,7 +754,10 @@ class GszMPC : public MPC {
 				else if (corr[i]) from[i].assign(w * B, Field());
 				else unpack(in[i], w * B, from[i], i);
 			}
-			if (!sync()) return;
+			if (!sync()) {
+				if (dealt) dealt->swap(to);
+				return;
+			}
 		}
 	}
 
@@ -698,27 +786,43 @@ class GszMPC : public MPC {
 	void refill_double(size_t need) {
 		PrepTimer pt(*this);
 		const size_t B = (need + t) / (t + 1);
-		std::vector<std::vector<Field>> from;
-		deal_round(B, true, from);
+		std::vector<std::vector<Field>> from, to;
+		deal_round(B, true, from, &to);
+		dbl_base += dpos;
 		dbl1.erase(dbl1.begin(), dbl1.begin() + dpos);
 		dbl2.erase(dbl2.begin(), dbl2.begin() + dpos);
 		dpos = 0;
+		Refill R;
+		R.start = dbl_base + dbl1.size();
+		R.B = B;
+		R.from.swap(from);
+		R.to.swap(to);
 		for (size_t b = 0; b < B; b++) {
 			for (int k = 0; k <= t; k++) {
 				Field a1, a2;
 				for (int i = 0; i < n; i++) {
-					a1 = fadd(a1, fmul(M[k][i], from[i][2 * b]));
-					a2 = fadd(a2, fmul(M[k][i], from[i][2 * b + 1]));
+					a1 = fadd(a1, fmul(M[k][i], R.from[i][2 * b]));
+					a2 = fadd(a2, fmul(M[k][i], R.from[i][2 * b + 1]));
 				}
 				dbl1.push_back(a1);
 				dbl2.push_back(a2);
 			}
+		}
+		drefills.push_back(std::move(R));
+	}
+
+	/* drop the dealings no unchecked product refers to */
+	void drop_refills() {
+		const size_t next = dbl_base + dpos;
+		while (!drefills.empty() && drefills.front().start + drefills.front().B * (t + 1) <= next) {
+			drefills.pop_front();
 		}
 	}
 
 	/*------------------------------------------------------------------------*/
 	/* Products through the king (DN07, inner products as in [GS20])          */
 	/*------------------------------------------------------------------------*/
+
 
 	/* the relay between j and the king: the first party not in Corr and in
 	 * dispute with neither ([57] section 3.3: one exists) */
@@ -736,16 +840,22 @@ class GszMPC : public MPC {
 	 * from t + 1 of them, evaluates it at Corr, and deals o with o(0) = 0,
 	 * o = e at Corr and o = 0 at the parties in dispute with it; then x - o.
 	 * Two rounds. */
-	void refresh(std::vector<Field>& xs) {
+	void refresh(std::vector<Field>& xs, RefBuf *rf = nullptr) {
 		const size_t m = xs.size();
 		if (m == 0) return;
+		const std::vector<Field> x0(xs);
+		std::vector<Field> rr(m);
 		std::vector<int> T;
 		for (int p = 0; p < n; p++) {
 			if (!corr[p] && !disp[king][p]) T.push_back(p);
 		}
 		const bool inT = std::find(T.begin(), T.end(), me) != T.end();
 		std::vector<Field> e(m);
-		for (size_t k = 0; k < m; k++) e[k] = fadd(xs[k], next_rand());
+		for (size_t k = 0; k < m; k++) {
+			rr[k] = next_rand();
+			e[k] = fadd(xs[k], rr[k]);
+		}
+		std::vector<std::vector<Field>> ksh;	/* at the king: e used */
 		std::vector<octetStream> out(n), in;
 		if (inT && me != king) pack(out[king], e);
 		if (me == king) rx_cap = packed_bytes(m) + 64;
@@ -753,13 +863,14 @@ class GszMPC : public MPC {
 		std::vector<octetStream> out2(n), in2;
 		std::vector<Field> o(m);
 		if (me == king) {
-			std::vector<std::vector<Field>> sh(n);
+			std::vector<std::vector<Field>> sh(n, std::vector<Field>(m));
 			std::vector<int> S;
 			for (int p : T) {
 				if (p == me) sh[p] = e;
 				else unpack(in[p], m, sh[p], p);
 				if (S.size() < (size_t) t + 1 && (p == me || talks(p))) S.push_back(p);
 			}
+			ksh = sh;
 			/* the fixed points of o: 0 (value 0), Corr (e there), the
 			 * parties in dispute with the king but not in Corr (0) */
 			std::vector<int> fixed = { -1 }, at_corr;
@@ -782,6 +893,7 @@ class GszMPC : public MPC {
 					vals[1 + c] = v;
 				}
 				for (size_t f = fixed.size(); f <= (size_t) t; f++) vals[f] = frand(G);
+				if (cheat == "refresh" && k == 0) vals[0] = u64_to_field(1);	/* o(0) = 1, not 0 */
 				deal_vals(D, vals, d);
 				for (int p = 0; p < n; p++) to[p][k] = d[p];
 			}
@@ -789,6 +901,15 @@ class GszMPC : public MPC {
 				if (p != me) pack(out2[p], to[p]);
 			}
 			o = to[me];
+			if (rf) {
+				rf->kv.assign(2 * n * m, Field());
+				for (size_t k = 0; k < m; k++) {
+					for (int p = 0; p < n; p++) {
+						rf->kv[(2 * k) * n + p] = ksh[p][k];
+						rf->kv[(2 * k + 1) * n + p] = to[p][k];
+					}
+				}
+			}
 		} else {
 			rx_cap = packed_bytes(m) + 64;
 		}
@@ -798,25 +919,46 @@ class GszMPC : public MPC {
 			else o.assign(m, Field());	/* zero at the parties in dispute with the king */
 		}
 		for (size_t k = 0; k < m; k++) xs[k] = fsub(xs[k], o[k]);
+		if (rf) {
+			rf->m = m;
+			rf->king = king;
+			rf->sc.resize(F_SC * m);
+			for (size_t k = 0; k < m; k++) {
+				Field *r = &rf->sc[F_SC * k];
+				r[F_X] = x0[k];
+				r[F_XT] = xs[k];
+				r[F_R] = rr[k];
+				r[F_E] = inT ? e[k] : Field();
+				r[F_O] = o[k];
+			}
+		}
 	}
 
 	/* z[j] = sum_k x[j][k] y[j][k] for every inner product j (PartialMult,
 	 * after Refresh if Corr is not empty); unchecked (the caller records
 	 * what must be checked). Two rounds, three with relays. */
+	/* refreshed: x is already zero at Corr (a linear combination of
+	 * refreshed sharings), so no Refresh; rb: the transcripts; xused: the x
+	 * actually multiplied (refreshed) */
 	void inner_products(const std::vector<std::vector<Field>>& x,
-			const std::vector<std::vector<Field>>& y, std::vector<Field>& z) {
+			const std::vector<std::vector<Field>>& y, std::vector<Field>& z,
+			RecBuf *rb = nullptr, bool refreshed = false,
+			std::vector<std::vector<Field>> *xused = nullptr) {
 		const size_t m = x.size();
 		z.assign(m, Field());
 		if (m == 0) return;
+		const size_t ep0 = epoch;
 		bool any_corr = false;
 		for (int p = 0; p < n; p++) any_corr |= corr[p];
 		std::vector<std::vector<Field>> xr;
 		const std::vector<std::vector<Field>> *xp = &x;
-		if (any_corr) {
+		if (any_corr && !refreshed) {
 			/* Refresh every entry of x, flattened */
 			std::vector<Field> flat;
 			for (auto& v : x) flat.insert(flat.end(), v.begin(), v.end());
-			refresh(flat);
+			RefBuf rf;
+			refresh(flat, &rf);
+			pref.append(rf, n);
 			xr.resize(m);
 			size_t pos = 0;
 			for (size_t j = 0; j < m; j++) {
@@ -826,15 +968,20 @@ class GszMPC : public MPC {
 			xp = &xr;
 		}
 		if (dbl1.size() - dpos < m) refill_double(std::max(batch, m));
-		std::vector<Field> e(m), r1(m);
+		const size_t g0 = dbl_base + dpos;
+		std::vector<Field> e(m), r1(m), r2(m);
 		for (size_t j = 0; j < m; j++) {
 			Field acc = dbl2[dpos + j];
 			for (size_t k = 0; k < (*xp)[j].size(); k++) acc = fadd(acc, fmul((*xp)[j][k], y[j][k]));
 			e[j] = acc;
 			r1[j] = dbl1[dpos + j];
+			r2[j] = dbl2[dpos + j];
 		}
 		dpos += m;
-		if (cheat == "mul" && me != king) e[0] = fadd(e[0], u64_to_field(1));
+		/* mul: a wrong share, recorded as sent; mulhide: recorded as if right */
+		const std::vector<Field> honest_e(e);
+		if ((cheat == "mul" || cheat == "mulhide") && me != king) e[0] = fadd(e[0], u64_to_field(1));
+		const std::vector<Field>& sent_e = cheat == "mulhide" ? honest_e : e;
 		/* round 1: shares of [e]_2t to the king, or to the relay */
 		std::vector<int> relayed;	/* parties in dispute with the king, not in Corr */
 		for (int p = 0; p < n; p++) {
@@ -860,9 +1007,11 @@ class GszMPC : public MPC {
 			}
 			if (!mine_rel.empty() && me != king) {
 				std::vector<Field> fw;
+				if (rb) rb->rel.assign(n * m, Field());
 				for (int p : mine_rel) {
 					std::vector<Field> v;
 					unpack(in[p], m, v, p);
+					if (rb) for (size_t j = 0; j < m; j++) rb->rel[j * n + p] = v[j];
 					fw.insert(fw.end(), v.begin(), v.end());
 				}
 				pack(outr[king], fw);
@@ -909,6 +1058,15 @@ class GszMPC : public MPC {
 				if (talks(i)) pack(out2[i], to[i]);
 			}
 			mine = to[me];
+			if (rb) {
+				rb->kk.assign(2 * n * m, Field());
+				for (size_t j = 0; j < m; j++) {
+					for (int i = 0; i < n; i++) {
+						rb->kk[(2 * j) * n + i] = sh[i][j];
+						rb->kk[(2 * j + 1) * n + i] = to[i][j];
+					}
+				}
+			}
 		} else {
 			rx_cap = packed_bytes(m) + 64;
 		}
@@ -919,6 +1077,25 @@ class GszMPC : public MPC {
 		}
 		for (size_t j = 0; j < m; j++) z[j] = fsub(mine[j], r1[j]);
 		st_products += m;
+		if (rb) {
+			rb->m = m;
+			rb->king = king;
+			/* a change of corr or disp during the product (a refill's sync)
+			 * makes it suspect: recorded as from before the change */
+			rb->epoch0 = ep0;
+			rb->sc.resize(T_SC * m);
+			rb->g.resize(m);
+			for (size_t j = 0; j < m; j++) {
+				Field *r = &rb->sc[T_SC * j];
+				r[T_RT] = r1[j];
+				r[T_R2] = r2[j];
+				r[T_E2] = sent_e[j];
+				r[T_ET] = mine[j];
+				r[T_Z] = z[j];
+				rb->g[j] = g0 + j;
+			}
+		}
+		if (xused) *xused = *xp;
 	}
 
 	/*------------------------------------------------------------------------*/
@@ -1054,22 +1231,369 @@ class GszMPC : public MPC {
 		}
 	}
 
-	/* One repetition of the check of (px, py, pz). */
-	bool check_once(const std::vector<Field>& qx, const std::vector<Field>& qy,
-			const std::vector<Field>& qz) {
-		const size_t m = qz.size();
+	/* The virtual transcript of an inner-product tuple during the check: the
+	 * scalars of a RecBuf record, then per party (n each): this party's
+	 * shares of every dealer's part of r_t and r_2t (ct, c2), the shares it
+	 * dealt to every party as a dealer of r_t and r_2t (dt, d2), at the king
+	 * every party's e_2t used and e_t dealt (ke, kt), at a relay what it
+	 * forwarded (rl). */
+	size_t W() const { return T_SC + 7 * (size_t) n; }
+	size_t O_CT() const { return T_SC; }
+	size_t O_C2() const { return T_SC + n; }
+	size_t O_DT() const { return T_SC + 2 * n; }
+	size_t O_D2() const { return T_SC + 3 * n; }
+	size_t O_KE() const { return T_SC + 4 * n; }
+	size_t O_KT() const { return T_SC + 5 * n; }
+	size_t O_RL() const { return T_SC + 6 * n; }
+
+	/* acc += c * (record i of rb, with the dealer parts of its double sharing) */
+	void vt_add(std::vector<Field>& acc, const Field& c, const RecBuf& rb, size_t i,
+			const Refill *&R) const {
+		for (int k = 0; k < T_SC; k++) acc[k] = fadd(acc[k], fmul(c, rb.sc[T_SC * i + k]));
+		const size_t g = rb.g[i];
+		if (!R || g < R->start || g >= R->start + R->B * (t + 1)) R = find_refill(g);
+		if (R) {
+			const size_t idx = g - R->start, b = idx / (t + 1), k = idx % (t + 1);
+			for (int d = 0; d < n; d++) {
+				const Field cm = fmul(c, M[k][d]);
+				acc[O_CT() + d] = fadd(acc[O_CT() + d], fmul(cm, R->from[d][2 * b]));
+				acc[O_C2() + d] = fadd(acc[O_C2() + d], fmul(cm, R->from[d][2 * b + 1]));
+			}
+			const Field cme = fmul(c, M[k][me]);
+			for (int j = 0; j < n; j++) {
+				acc[O_DT() + j] = fadd(acc[O_DT() + j], fmul(cme, R->to[j][2 * b]));
+				acc[O_D2() + j] = fadd(acc[O_D2() + j], fmul(cme, R->to[j][2 * b + 1]));
+			}
+		}
+		if (!rb.kk.empty()) {
+			for (int j = 0; j < n; j++) {
+				acc[O_KE() + j] = fadd(acc[O_KE() + j], fmul(c, rb.kk[(2 * i) * n + j]));
+				acc[O_KT() + j] = fadd(acc[O_KT() + j], fmul(c, rb.kk[(2 * i + 1) * n + j]));
+			}
+		}
+		if (!rb.rel.empty()) {
+			for (int j = 0; j < n; j++) acc[O_RL() + j] = fadd(acc[O_RL() + j], fmul(c, rb.rel[i * n + j]));
+		}
+	}
+
+	static void vt_axpy(std::vector<Field>& acc, const Field& c, const std::vector<Field>& v) {
+		for (size_t k = 0; k < acc.size(); k++) acc[k] = fadd(acc[k], fmul(c, v[k]));
+	}
+
+	/* whether the values v[p] at the parties marked in use (and, with
+	 * at0, the value s at 0) lie on a polynomial of degree d */
+	bool on_poly(const std::vector<Field>& v, const std::vector<char>& use, int d,
+			bool at0 = false, const Field& s = Field()) const {
+		std::vector<Field> xs, ys;
+		if (at0) { xs.push_back(Field()); ys.push_back(s); }
+		for (int p = 0; p < n; p++) {
+			if (use[p]) { xs.push_back(X[p]); ys.push_back(v[p]); }
+		}
+		if ((int) xs.size() <= d + 1) return true;
+		for (size_t r = d + 1; r < xs.size(); r++) {
+			Field acc;
+			for (int i = 0; i <= d; i++) {
+				Field num = u64_to_field(1), den = u64_to_field(1);
+				for (int j = 0; j <= d; j++) {
+					if (j == i) continue;
+					num = fmul(num, fsub(xs[r], xs[j]));
+					den = fmul(den, fsub(xs[i], xs[j]));
+				}
+				acc = fadd(acc, fmul(ys[i], fmul(num, den.invert())));
+			}
+			if (!(acc == ys[r])) return false;
+		}
+		return true;
+	}
+
+	/* Check-Single-Mult ([57] Protocol 15), with Check-DoubleRand (Protocol
+	 * 16) done by broadcast: every party broadcasts its shares of the final
+	 * tuple and its virtual transcript, and everyone draws the same
+	 * conclusions from them: a party whose own values break the protocol's
+	 * local relations is in Corr; a king whose dealt e_t is not a sharing of
+	 * what it reconstructed is in Corr; two parties that disagree on a value
+	 * sent between them are in dispute (through the relay's account when
+	 * they did not talk directly); an invalid double sharing is traced to a
+	 * dealer, or to a dealer and a receiver in dispute. Returns -1 once
+	 * something was identified. An inconsistent alpha or beta comes from an
+	 * earlier segment: finding its culprit needs the verifiable system
+	 * (milestone 3), so this party aborts. */
+	int check_single_mult(const Field& al, const Field& be, const std::vector<Field>& vt, int kk) {
+		const size_t e0 = epoch, w = 2 + W();
+		std::vector<Field> mine(w);
+		mine[0] = al;
+		mine[1] = be;
+		std::copy(vt.begin(), vt.end(), mine.begin() + 2);
+		octetStream o;
+		pack(o, mine);
+		std::vector<octetStream> got;
+		std::vector<char> none;
+		bcast(o, got, &none, packed_bytes(w));
+		std::vector<std::vector<Field>> v(n);
+		std::vector<char> A(n, 0);
+		for (int i = 0; i < n; i++) {
+			if (corr[i]) continue;
+			if (i == me) { v[i] = mine; A[i] = 1; continue; }
+			if (none[i] || got[i].get_length() != packed_bytes(w)) { make_corr(i); continue; }
+			/* read as broadcast (not via unpack, which reads only peers this
+			 * party talks to) */
+			v[i].assign(w, Field());
+			std::vector<uint8_t> buf(got[i].get_length() + 8, 0);
+			memcpy(buf.data(), got[i].get_data(), got[i].get_length());
+			bool okv = true;
+			for (size_t k = 0; k < w; k++) {
+				const size_t pos = k * Q_BITS;
+				uint64_t x;
+				memcpy(&x, &buf[pos >> 3], 8);
+				x = (x >> (pos & 7)) & (((uint64_t) 1 << Q_BITS) - 1);
+				if (x >= RING_Q) okv = false;
+				v[i][k] = field_from_raw(x);
+			}
+			if (!okv) { make_corr(i); continue; }
+			A[i] = 1;
+		}
+		if (epoch != e0) return -1;
+		/* what the region was computed with: the conclusions below change
+		 * corr and disp, but the protocol's expectations (zero shares from
+		 * and to parties in Corr or in dispute) are those of the region */
+		const std::vector<char> corr0(corr);
+		const std::vector<std::vector<char>> disp0(disp);
+		auto at = [&](int i, size_t off) { return v[i][2 + off]; };
+		/* alpha, beta: consistent among the parties not in Corr */
+		std::vector<Field> va(n), vb(n);
+		for (int i = 0; i < n; i++) {
+			if (A[i]) { va[i] = v[i][0]; vb[i] = v[i][1]; }
+		}
+		if (!on_poly(va, A, t) || !on_poly(vb, A, t)) {
+			abort_with("an inconsistent input sharing: finding its culprit needs the verifiable system (milestone 3)");
+		}
+		/* local relations of every party */
+		for (int i = 0; i < n; i++) {
+			if (!A[i]) continue;
+			bool ok = at(i, T_E2) == fadd(fmul(va[i], vb[i]), at(i, T_R2))
+					&& at(i, T_Z) == fsub(at(i, T_ET), at(i, T_RT));
+			Field st, s2;
+			for (int d = 0; d < n; d++) {
+				st = fadd(st, at(i, O_CT() + d));
+				s2 = fadd(s2, at(i, O_C2() + d));
+			}
+			ok = ok && st == at(i, T_RT) && s2 == at(i, T_R2);
+			if (kk >= 0 && i != kk && disp0[kk][i] && !(at(i, T_ET) == Field())) ok = false;
+			for (int d = 0; d < n && ok; d++) {
+				if (corr0[d] && !(at(i, O_CT() + d) == Field() && at(i, O_C2() + d) == Field())) ok = false;
+			}
+			if (!ok) make_corr(i);
+		}
+		/* the king, and what passed between it and every party */
+		if (kk >= 0 && A[kk] && !corr[kk]) {
+			bool kok = at(kk, O_KE() + kk) == at(kk, T_E2) && at(kk, O_KT() + kk) == at(kk, T_ET);
+			for (int c = 0; c < n; c++) {
+				if (corr0[c] && !(at(kk, O_KE() + c) == Field())) kok = false;
+			}
+			Field sec;
+			for (int i = 0; i <= 2 * t; i++) sec = fadd(sec, fmul(lag_2t[i], at(kk, O_KE() + i)));
+			std::vector<Field> kt(n);
+			std::vector<char> all(n, 1);
+			for (int j = 0; j < n; j++) {
+				kt[j] = at(kk, O_KT() + j);
+				if (j != kk && disp0[kk][j] && !(kt[j] == Field())) kok = false;
+			}
+			if (!on_poly(kt, all, t, true, sec)) kok = false;
+			if (!kok) make_corr(kk);
+			else {
+				for (int i = 0; i < n; i++) {
+					if (!A[i] || i == kk || corr0[i]) continue;
+					if (!disp0[kk][i]) {
+						if (!(at(kk, O_KE() + i) == at(i, T_E2)) || !(at(kk, O_KT() + i) == at(i, T_ET))) dispute(kk, i);
+					} else {
+						const int r = relay(i);
+						if (r < 0 || !A[r]) continue;
+						if (!(at(r, O_RL() + i) == at(i, T_E2))) dispute(r, i);
+						else if (!(at(kk, O_KE() + i) == at(r, O_RL() + i))) dispute(r, kk);
+					}
+				}
+			}
+		}
+		/* the double sharing: valid unless some dealer's part is not */
+		std::vector<Field> rt(n), r2(n);
+		for (int i = 0; i < n; i++) {
+			if (A[i]) { rt[i] = at(i, T_RT); r2[i] = at(i, T_R2); }
+		}
+		std::vector<char> all(n, 1);
+		Field s2;
+		for (int i = 0; i <= 2 * t; i++) s2 = fadd(s2, fmul(lag_2t[i], r2[i]));
+		if (epoch == e0 && (!on_poly(rt, all, t, true, s2) || !on_poly(r2, all, 2 * t))) {
+			/* Check-DoubleRand: each dealer's part, as it dealt it and as its
+			 * receivers got it */
+			for (int d = 0; d < n; d++) {
+				if (!A[d]) continue;
+				std::vector<Field> dt(n), d2(n);
+				bool dok = true;
+				for (int j = 0; j < n; j++) {
+					dt[j] = at(d, O_DT() + j);
+					d2[j] = at(d, O_D2() + j);
+					if (j != d && disp0[d][j] && !(dt[j] == Field() && d2[j] == Field())) dok = false;
+				}
+				Field sd;
+				for (int i = 0; i <= 2 * t; i++) sd = fadd(sd, fmul(lag_2t[i], d2[i]));
+				if (!dok || !on_poly(dt, all, t, true, sd) || !on_poly(d2, all, 2 * t)) {
+					make_corr(d);
+					continue;
+				}
+				for (int j = 0; j < n; j++) {
+					if (!A[j]) continue;
+					const bool same = at(j, O_CT() + d) == dt[j] && at(j, O_C2() + d) == d2[j];
+					if (same) continue;
+					if (j == d) make_corr(d);
+					else if (!disp0[d][j]) dispute(d, j);
+					else make_corr(j);	/* it got nothing from d: its part must be 0 */
+				}
+			}
+		}
+		if (epoch != e0) return -1;
+		abort_with("the check of products failed and nothing explains it");
+	}
+
+	/* Check-Refresh ([57] Protocol 8): the Refreshes since the last check,
+	 * combined with public random coefficients and masked by the
+	 * transcript of a fresh Refresh of a random value, are broadcast, and
+	 * everyone checks the protocol's relations on them: x~ = x - o at every
+	 * party, e = x + r~ at the parties of T, o = 0 at the others; the king's
+	 * e and o agree with each party's (else a dispute), and its o is a
+	 * sharing of 0, zero at the parties in dispute with it, equal at Corr to
+	 * the e it reconstructed (else it is in Corr). Returns 1 if all hold, -1
+	 * once something was identified (or corr or disp changed). An
+	 * inconsistent x (from an earlier segment) or r~ (a bad Rand dealing:
+	 * Check-Rand) is not handled yet: this party aborts. */
+	int check_refresh() {
+		if (pref.m == 0) return 1;
+		const size_t e0 = epoch, m = pref.m;
+		const int kk = pref.king;
+		unsigned char seed[32];
+		coin(seed);
+		if (epoch != e0) return -1;
+		PRNG R;
+		R.SetSeed(seed);
+		/* the mask: a fresh Refresh of a random value */
+		std::vector<Field> xm = { next_rand() };
+		RefBuf mb;
+		refresh(xm, &mb);
+		if (epoch != e0) return -1;
+		const size_t w = F_SC + 2 * (size_t) n;
+		std::vector<Field> c(w);
+		auto add = [&](const RefBuf& b, size_t i, const Field& co) {
+			for (int k = 0; k < F_SC; k++) c[k] = fadd(c[k], fmul(co, b.sc[F_SC * i + k]));
+			if (b.has_kv || !b.kv.empty()) {
+				for (int j = 0; j < 2 * n; j++) c[F_SC + j] = fadd(c[F_SC + j], fmul(co, b.kv[2 * n * i + j]));
+			}
+		};
+		for (size_t i = 0; i < m; i++) add(pref, i, frand(R));
+		add(mb, 0, u64_to_field(1));
+		octetStream o;
+		pack(o, c);
+		std::vector<octetStream> got;
+		std::vector<char> none;
+		bcast(o, got, &none, packed_bytes(w));
+		std::vector<std::vector<Field>> v(n);
+		std::vector<char> A(n, 0);
+		for (int i = 0; i < n; i++) {
+			if (corr[i]) continue;
+			if (i == me) { v[i] = c; A[i] = 1; continue; }
+			if (none[i] || got[i].get_length() != packed_bytes(w)) { make_corr(i); continue; }
+			v[i].assign(w, Field());
+			std::vector<uint8_t> buf(got[i].get_length() + 8, 0);
+			memcpy(buf.data(), got[i].get_data(), got[i].get_length());
+			bool okv = true;
+			for (size_t k = 0; k < w; k++) {
+				const size_t pos = k * Q_BITS;
+				uint64_t x;
+				memcpy(&x, &buf[pos >> 3], 8);
+				x = (x >> (pos & 7)) & (((uint64_t) 1 << Q_BITS) - 1);
+				if (x >= RING_Q) okv = false;
+				v[i][k] = field_from_raw(x);
+			}
+			if (!okv) { make_corr(i); continue; }
+			A[i] = 1;
+		}
+		if (epoch != e0) return -1;
+		const std::vector<char> corr0(corr);
+		const std::vector<std::vector<char>> disp0(disp);
+		std::vector<char> T0(n, 0);
+		std::vector<int> Tl;
+		for (int p = 0; p < n; p++) {
+			if (!corr0[p] && !disp0[kk][p]) { T0[p] = 1; Tl.push_back(p); }
+		}
+		std::vector<Field> vx(n), vr(n);
+		for (int i = 0; i < n; i++) {
+			if (A[i]) { vx[i] = v[i][F_X]; vr[i] = v[i][F_R]; }
+		}
+		if (!on_poly(vx, A, t)) {
+			abort_with("an inconsistent input sharing: finding its culprit needs the verifiable system (milestone 3)");
+		}
+		std::vector<char> all(n, 1);
+		if (!on_poly(vr, all, t)) abort_with("an inconsistent random sharing in Refresh: Check-Rand is not implemented");
+		bool fine = true;
+		/* every party's own relations */
+		for (int i = 0; i < n; i++) {
+			if (!A[i]) continue;
+			bool ok = v[i][F_XT] == fsub(v[i][F_X], v[i][F_O]);
+			if (T0[i]) ok = ok && v[i][F_E] == fadd(v[i][F_X], v[i][F_R]);
+			else ok = ok && v[i][F_O] == Field();
+			if (!ok) { make_corr(i); fine = false; }
+		}
+		/* the king */
+		if (kk >= 0 && A[kk] && !corr[kk]) {
+			auto ke = [&](int p) { return v[kk][F_SC + p]; };
+			auto ko = [&](int p) { return v[kk][F_SC + n + p]; };
+			bool kok = ke(kk) == v[kk][F_E] && ko(kk) == v[kk][F_O];
+			std::vector<Field> ov(n);
+			for (int p = 0; p < n; p++) {
+				ov[p] = ko(p);
+				if (!corr0[p] && disp0[kk][p] && !(ov[p] == Field())) kok = false;
+			}
+			if (!on_poly(ov, all, t, true, Field())) kok = false;
+			if ((int) Tl.size() >= t + 1) {
+				const std::vector<int> S(Tl.begin(), Tl.begin() + t + 1);
+				for (int c2 = 0; c2 < n; c2++) {
+					if (!corr0[c2]) continue;
+					const std::vector<Field> l = lagrange_set(S, X[c2]);
+					Field ec;
+					for (int i = 0; i <= t; i++) ec = fadd(ec, fmul(l[i], ke(S[i])));
+					if (!(ov[c2] == ec)) kok = false;
+				}
+			}
+			if (!kok) { make_corr(kk); fine = false; }
+			else {
+				for (int p : Tl) {
+					if (p == kk || !A[p]) continue;
+					if (!(ke(p) == v[p][F_E]) || !(ko(p) == v[p][F_O])) { dispute(kk, p); fine = false; }
+				}
+			}
+		}
+		if (epoch != e0) return -1;
+		if (!fine) abort_with("Check-Refresh failed and nothing explains it");
+		return 1;
+	}
+
+	/* One repetition of the check of the pending products: 1 if right, -1
+	 * if a cheater or a dispute was found (or corr or disp changed) */
+	int check_once(const std::vector<Field>& qx, const std::vector<Field>& qy,
+			const RecBuf& qr) {
+		const size_t m = qr.m, e0 = epoch;
+		const int kk = qr.king;
 		/* De-Linearization, with independent rho_i from a coin */
 		unsigned char seed[32];
 		coin(seed);
 		PRNG R;
 		R.SetSeed(seed);
-		std::vector<Field> x(m), y(qy);
-		Field z;
+		std::vector<Field> x(m), y(qy), vt(W());
+		const Refill *rc = nullptr;
 		for (size_t i = 0; i < m; i++) {
 			const Field rho = frand(R);
 			x[i] = fmul(rho, qx[i]);
-			z = fadd(z, fmul(rho, qz[i]));
+			vt_add(vt, rho, qr, i, rc);
 		}
+		if (epoch != e0) return -1;
 		/* Dimension-Reduction while the tuple is longer than K */
 		while (x.size() > (size_t) K) {
 			const size_t L = (x.size() + K - 1) / K;
@@ -1102,16 +1626,19 @@ class GszMPC : public MPC {
 				ay.push_back(fy[p]);
 			}
 			std::vector<Field> got;
-			inner_products(ax, ay, got);
-			std::vector<Field> h(2 * K - 1);
+			RecBuf rb;
+			inner_products(ax, ay, got, &rb, true);
+			if (epoch != e0) return -1;
+			std::vector<std::vector<Field>> vp(2 * K - 1, std::vector<Field>(W()));
+			const Refill *rc2 = nullptr;
 			for (int p = 0, g = 0; p < 2 * K - 1; p++) {
 				if (p == K - 1) continue;
-				h[p] = got[g++];
+				vt_add(vp[p], u64_to_field(1), rb, g++, rc2);
 			}
-			Field rest = z;
-			for (int p = 0; p < K - 1; p++) rest = fsub(rest, h[p]);
-			h[K - 1] = rest;
+			vp[K - 1] = vt;
+			for (int p = 0; p < K - 1; p++) vt_axpy(vp[K - 1], Field() - u64_to_field(1), vp[p]);
 			const Field lambda = challenge(2 * K - 1);
+			if (epoch != e0) return -1;
 			const std::vector<Field> lk = lagrange_at(K, lambda), l2 = lagrange_at(2 * K - 1, lambda);
 			std::vector<Field> nx(L), ny(L);
 			for (size_t e = 0; e < L; e++) {
@@ -1123,11 +1650,10 @@ class GszMPC : public MPC {
 				nx[e] = a;
 				ny[e] = b;
 			}
-			Field nz;
-			for (int p = 0; p < 2 * K - 1; p++) nz = fadd(nz, fmul(l2[p], h[p]));
+			std::fill(vt.begin(), vt.end(), Field());
+			for (int p = 0; p < 2 * K - 1; p++) vt_axpy(vt, l2[p], vp[p]);
 			x.swap(nx);
 			y.swap(ny);
-			z = nz;
 		}
 		/* Randomization and the last step: d single products and a random
 		 * tuple (a, b, ab) as d + 1 points, extended to 2d + 1 */
@@ -1140,6 +1666,7 @@ class GszMPC : public MPC {
 		}
 		fx[d] = next_rand();
 		fy[d] = next_rand();
+		if (epoch != e0) return -1;
 		for (int p = D; p < 2 * D - 1; p++) {
 			const std::vector<Field> l = lagrange_at(D, u64_to_field(p + 1));
 			Field a, b;
@@ -1158,57 +1685,66 @@ class GszMPC : public MPC {
 			ay.push_back({ fy[p] });
 		}
 		std::vector<Field> got;
-		inner_products(ax, ay, got);
-		std::vector<Field> h(2 * D - 1);
+		RecBuf rb;
+		inner_products(ax, ay, got, &rb, true);
+		if (epoch != e0) return -1;
+		std::vector<std::vector<Field>> vp(2 * D - 1, std::vector<Field>(W()));
+		const Refill *rc2 = nullptr;
 		for (int p = 0, g = 0; p < 2 * D - 1; p++) {
 			if (p == d - 1) continue;
-			h[p] = got[g++];
+			vt_add(vp[p], u64_to_field(1), rb, g++, rc2);
 		}
-		Field rest = z;
-		for (int p = 0; p < d - 1; p++) rest = fsub(rest, h[p]);
-		h[d - 1] = rest;
+		vp[d - 1] = vt;
+		for (int p = 0; p < d - 1; p++) vt_axpy(vp[d - 1], Field() - u64_to_field(1), vp[p]);
 		const Field lambda = challenge(2 * D - 1);
+		if (epoch != e0) return -1;
 		const std::vector<Field> l1 = lagrange_at(D, lambda), l2 = lagrange_at(2 * D - 1, lambda);
-		Field fa, fb, fc;
+		Field fa, fb;
 		for (int j = 0; j < D; j++) {
 			fa = fadd(fa, fmul(l1[j], fx[j]));
 			fb = fadd(fb, fmul(l1[j], fy[j]));
 		}
-		for (int p = 0; p < 2 * D - 1; p++) fc = fadd(fc, fmul(l2[p], h[p]));
+		std::fill(vt.begin(), vt.end(), Field());
+		for (int p = 0; p < 2 * D - 1; p++) vt_axpy(vt, l2[p], vp[p]);
 		std::vector<Field> fin;
-		open_raw({ fa, fb, fc }, fin);
-		return fmul(fin[0], fin[1]) == fin[2];
+		open_raw({ fa, fb, vt[T_Z] }, fin);
+		if (fmul(fin[0], fin[1]) == fin[2]) return 1;
+		st_fault_analyses++;
+		return check_single_mult(fa, fb, vt, kk);
 	}
 
 	/* Check every product since the last check. Returns 1 if they are
-	 * right, 0 if the check failed, -1 if corr or disp changed meanwhile (a
-	 * silent party, a failed broadcast): then the products are dropped, to
-	 * be made again. With omissions only, a failure with nothing changed
-	 * cannot happen; finding the cheater behind it is milestone 2c. */
+	 * right, -1 if corr or disp changed meanwhile (a silent party, a failed
+	 * broadcast, or a cheater or dispute found by the check): then the
+	 * products are dropped, to be made again. */
 	int check_products() {
-		if (pz.empty()) return 1;
+		if (pend.m == 0) return 1;
 		const auto t0 = std::chrono::steady_clock::now();
-		const size_t r0 = st_rounds, e0 = epoch;
+		const size_t r0 = st_rounds, e0 = epoch, m = pend.m;
 		int ok = 1;
-		if (sync()) ok = -1;
+		/* products made across a change of corr or disp (a party failed
+		 * meanwhile, already accounted for) may be wrong without anyone to
+		 * blame: they are made again, unchecked */
+		if (epoch != pend_epoch || sync()) ok = -1;
+		else if (check_refresh() < 0) ok = -1;
 		else {
 			/* the error of one repetition: 1/q for De-Linearization,
 			 * 2(K-1)/q per Dimension-Reduction, 2K/q for the last step;
 			 * enough repetitions for 2^-80 */
 			size_t levels = 0;
-			for (size_t sz = pz.size(); sz > (size_t) K; sz = (sz + K - 1) / K) levels++;
+			for (size_t sz = m; sz > (size_t) K; sz = (sz + K - 1) / K) levels++;
 			const double err = log2(1.0 + 2.0 * (K - 1) * levels + 2.0 * K) - log2((double) RING_Q);
 			const int reps = std::max(1, (int) ceil(80.0 / -err));
-			for (int r = 0; r < reps && ok == 1; r++) {
-				if (!check_once(px, py, pz)) ok = 0;
-			}
-			if (sync() || epoch != e0) ok = -1;
+			for (int r = 0; r < reps && ok == 1; r++) ok = check_once(px, py, pend);
+			if (ok == 1 && (sync() || epoch != e0)) ok = -1;
 		}
 		st_checks++;
-		st_checked += pz.size();
+		st_checked += m;
 		px.clear();
 		py.clear();
-		pz.clear();
+		pend.clear();
+		pref.clear();
+		drop_refills();
 		st_check_rounds += st_rounds - r0;
 		check_ms += std::chrono::duration<double, std::milli>(
 				std::chrono::steady_clock::now() - t0).count();
@@ -1218,7 +1754,7 @@ class GszMPC : public MPC {
 	/* bits from squares: open a^2 (after checking it), b = (a / sqrt(a^2) + 1) / 2 */
 	void refill_bits(size_t k) {
 		PrepTimer pt(*this);
-		std::vector<std::vector<Field>> a(k), a2(k);
+		std::vector<std::vector<Field>> a(k);
 		std::vector<Field> av(k);
 		for (size_t i = 0; i < k; i++) {
 			av[i] = next_rand();
@@ -1227,14 +1763,14 @@ class GszMPC : public MPC {
 		std::vector<Field> sq;
 		for (;;) {
 			const size_t e0 = epoch;
-			inner_products(a, a, sq);
-			for (size_t i = 0; i < k; i++) record(av[i], av[i], sq[i]);
+			RecBuf rb;
+			std::vector<std::vector<Field>> used;
+			inner_products(a, a, sq, &rb, false, &used);
+			record(used, a, rb);
 			const int c = check_products();
 			if (c == 1 && epoch == e0) break;
-			if (c == 0 && epoch == e0) abort_with("the check of products failed (finding the cheater: milestone 2c)");
 			st_reruns++;
-			/* corr changed: the a's (from Rand) may be nonzero at Corr, which
-			 * Refresh handles; make the squares again */
+			/* a party failed or was found cheating: make the squares again */
 		}
 		std::vector<Field> v;
 		open_raw(sq, v);
@@ -1249,10 +1785,18 @@ class GszMPC : public MPC {
 		}
 	}
 
-	void record(const Field& x, const Field& y, const Field& z) {
-		px.push_back(x);
-		py.push_back(y);
-		pz.push_back(z);
+	/* products to be checked: x as multiplied, y, and their transcripts */
+	void record(const std::vector<std::vector<Field>>& x, const std::vector<std::vector<Field>>& y,
+			const RecBuf& rb) {
+		/* products are checked only if all of them were made, start to end,
+		 * with the current corr and disp */
+		if (pend.m == 0) pend_epoch = rb.epoch0;
+		else if (rb.epoch0 != pend_epoch) pend_epoch = (size_t) -1;
+		for (size_t j = 0; j < x.size(); j++) {
+			px.push_back(x[j][0]);
+			py.push_back(y[j][0]);
+		}
+		pend.append(rb, n);
 	}
 
 	/* square roots, q = 5 mod 8 (Atkin), the one below q/2 */
@@ -1324,6 +1868,9 @@ public:
 		while (corr[king]) king++;
 		const char *c = getenv("KARUTA_CHEAT");
 		if (c && atoi(c) == me && strchr(c, ':')) cheat = strchr(c, ':') + 1;
+		/* tests: a second deviating party */
+		const char *c2 = getenv("KARUTA_CHEAT2");
+		if (c2 && atoi(c2) == me && strchr(c2, ':')) cheat = strchr(c2, ':') + 1;
 		pki_setup();
 	}
 
@@ -1369,12 +1916,12 @@ public:
 			b[k] = { Field(y[k]) };
 		}
 		std::vector<Field> c;
-		inner_products(a, b, c);
+		RecBuf rb;
+		std::vector<std::vector<Field>> used;
+		inner_products(a, b, c, &rb, false, &used);
+		record(used, b, rb);
 		z.resize(m);
-		for (size_t k = 0; k < m; k++) {
-			record(a[k][0], b[k][0], c[k]);
-			z[k] = SShare(c[k]);
-		}
+		for (size_t k = 0; k < m; k++) z[k] = SShare(c[k]);
 	}
 
 	SShare shared_random() {
@@ -1388,7 +1935,7 @@ public:
 	}
 
 	void fast_begin() {
-		if (!pz.empty()) {
+		if (pend.m) {
 			const int c = check_products();
 			if (c == 0) abort_with("the check of products failed (finding the cheater: milestone 2c)");
 			if (c < 0) abort_with("a party failed during products outside a region");
@@ -1447,10 +1994,10 @@ public:
 			if (corr[p]) cs += (cs.empty() ? "" : ",") + std::to_string(p);
 		}
 		snprintf(b, sizeof(b), "gsz: n = %d, t = %d, king %d; Corr {%s}, %zu disputes, "
-				"%zu regions made again; %zu rounds; %zu products, "
+				"%zu regions made again, %zu failed checks analysed; %zu rounds; %zu products, "
 				"%zu checks covering %zu (%zu rounds, %.0f ms); %zu values opened; %zu broadcasts "
 				"(Dolev-Strong, %d rounds each; %zu syncs); sent %.1f MB",
-				n, t, king, cs.c_str(), st_disputes, st_reruns, st_rounds, st_products,
+				n, t, king, cs.c_str(), st_disputes, st_reruns, st_fault_analyses, st_rounds, st_products,
 				st_checks, st_checked, st_check_rounds, check_ms, st_opened, st_bcasts,
 				t + 1, st_syncs, st_sent / 1e6);
 		return b;
