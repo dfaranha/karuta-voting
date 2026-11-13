@@ -1078,7 +1078,13 @@ int shuffle_verify(const bgv_ct_t *out, const shuffle_proof_t *pf,
 	}
 	hash_H2(H2, H1, pf);
 	T_LAP(T_V_CHAL);
-	for (int b = 0; b < pf->nb && ok; b++) {
+	/* diagnostics: KARUTA_VERIFY_SAMPLE=k checks the LNP proof of every k-th
+	 * batch only (all are still read) and goes on after a rejection,
+	 * reporting the rejected batches; the result is then not a verdict */
+	const int sample = getenv("KARUTA_VERIFY_SAMPLE") ? atoi(getenv("KARUTA_VERIFY_SAMPLE")) : 0;
+	int nrej = 0, nchk = 0, all_ok = 1;
+	for (int b = 0; b < pf->nb && (ok || sample > 0); b++) {
+		if (sample > 0) ok = 1;
 		batch_stmt_t st;
 		lnp_batch_t lb;
 		uint8_t Hb[32];
@@ -1094,6 +1100,10 @@ int shuffle_verify(const bgv_ct_t *out, const shuffle_proof_t *pf,
 			stmt_clear(&st);
 			break;
 		}
+		if (sample > 0 && b % sample != 0) {
+			stmt_clear(&st);
+			continue;
+		}
 		batch_alloc(&lb);
 		batch_get(&lb, pf, b);
 		T_LAP(T_V_STMT);
@@ -1106,11 +1116,17 @@ int shuffle_verify(const bgv_ct_t *out, const shuffle_proof_t *pf,
 		if (!ok && getenv("KARUTA_PROGRESS")) {
 			fprintf(stderr, "shuffle: verify: the LNP proof of batch %d/%d is rejected\n", b, pf->nb);
 		}
+		nchk++;
+		if (!ok) { nrej++; all_ok = 0; }
 		progress("verify", b, pf->nb);
 		batch_free(&lb);
 		stmt_clear(&st);
 	}
 	chal_clear(&ch, tau);
+	if (sample > 0) {
+		fprintf(stderr, "shuffle: verify (sampled every %d): %d of %d LNP proofs rejected\n", sample, nrej, nchk);
+		return all_ok && ok;
+	}
 	return ok;
 }
 
