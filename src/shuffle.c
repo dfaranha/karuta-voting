@@ -1087,6 +1087,9 @@ int shuffle_verify(const bgv_ct_t *out, const shuffle_proof_t *pf,
 		stmt_build(&st, b, pf->v, ch.M, ch.gam, ch.rho1, ch.rho2, ch.h, out);
 		/* streamed: this batch's responses, from the file */
 		if (pf->rf && !get_resp(pf->rf, (shuffle_proof_t *) pf, b, 0)) {
+			if (getenv("KARUTA_PROGRESS")) {
+				fprintf(stderr, "shuffle: verify: the responses of batch %d/%d are malformed\n", b, pf->nb);
+			}
 			ok = 0;
 			stmt_clear(&st);
 			break;
@@ -1100,6 +1103,10 @@ int shuffle_verify(const bgv_ct_t *out, const shuffle_proof_t *pf,
 				st.r0, SHUFFLE_NEQ, NULL, NULL, NULL, 0, st.Es, st.Em, st.v,
 				st.Ps, NULL, NULL, st.Ds, NULL, NULL, PARAMS);
 		T_LAP(T_LNP_VERIFY);
+		if (!ok && getenv("KARUTA_PROGRESS")) {
+			fprintf(stderr, "shuffle: verify: the LNP proof of batch %d/%d is rejected\n", b, pf->nb);
+		}
+		progress("verify", b, pf->nb);
 		batch_free(&lb);
 		stmt_clear(&st);
 	}

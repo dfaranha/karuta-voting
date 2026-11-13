@@ -325,6 +325,48 @@ static void *mixonly(void *arg) {
 	return NULL;
 }
 
+/* One mix server's proof checked alone, from its files (as e2e mix wrote
+ * them): ballots.bin, mix-1.bin and shuffle-1.bin, with each stage timed;
+ * KARUTA_PROGRESS=1 also reports the batches. */
+static void *mixverify(void *arg) {
+	char p[4096];
+	bgv_pk_t pk;
+	bgv_ct_t *in = NULL, *out = NULL;
+	int nin = 0, nout = 0;
+	double t0 = now();
+
+	shuffle_setup();
+	bgv_pk_init(&pk);
+	int ok = io_read_agreed_pk(dir, XI2, &pk) > 0;
+	path(p, sizeof(p), "ballots.bin");
+	ok = ok && io_read_cts(p, &in, &nin) && nin == tau;
+	path(p, sizeof(p), "mix-1.bin");
+	ok = ok && io_read_cts(p, &out, &nout) && nout == tau;
+	printf("mixverify: key and ciphertexts %s (%.0f s)\n", ok ? "read" : "MISSING OR MALFORMED", now() - t0);
+	if (ok) {
+		path(p, sizeof(p), "shuffle-1.bin");
+		FILE *f = io_open_words(p, shuffle_proof_words(tau));
+		shuffle_proof_t *pf = shuffle_proof_new_stream(tau, f);
+		t0 = now();
+		const int rd = f && shuffle_proof_read(f, pf);
+		printf("mixverify: proof file %s, commitments and v_j %s (%.0f s)\n",
+				f ? "opened" : "NOT OPENED (size)", rd ? "read" : "MALFORMED", now() - t0);
+		t0 = now();
+		int v = rd && shuffle_verify(out, pf, in, tau, &pk);
+		const double tv = now() - t0;
+		v = io_end_words(f, v) && v;
+		printf("mixverify: %d ballots, verify %.0f s (%.3f s per ballot), %s\n", tau, tv,
+				tv / tau, v ? "the proof verifies" : "PROOF REJECTED");
+		shuffle_proof_free(pf);
+		ok = v;
+	}
+	if (in) io_free_cts(in, nin);
+	if (out) io_free_cts(out, nout);
+	bgv_pk_clear(&pk);
+	status = !ok;
+	return NULL;
+}
+
 static int cmp_id(const void *a, const void *b) {
 	return memcmp(a, b, 32);
 }
@@ -594,6 +636,18 @@ int main(int argc, char *argv[]) {
 		ring_finish();
 		return status;
 	}
+	if (argc >= 4 && strcmp(argv[1], "mixverify") == 0) {
+		dir = argv[2];
+		tau = atoi(argv[3]);
+		if (tau <= 0 || tau % SHUFFLE_W != 0) {
+			fprintf(stderr, "e2e: tau must be a positive multiple of %d\n", SHUFFLE_W);
+			return 1;
+		}
+		ring_setup();
+		shuffle_run_big_stack(mixverify, NULL);
+		ring_finish();
+		return status;
+	}
 	if (argc >= 5 && strcmp(argv[1], "verify") == 0) {
 		dir = argv[2];
 		tau = atoi(argv[3]);
@@ -628,7 +682,7 @@ int main(int argc, char *argv[]) {
 		return r;
 	}
 	fprintf(stderr, "usage: %s cast <dir> <tau> <election id> [candidates] | "
-			"verify <dir> <tau> <election id> | mix <dir> <tau> | "
+			"verify <dir> <tau> <election id> | mix <dir> <tau> | mixverify <dir> <tau> | "
 			"check <dir> [tally file] [decryption proofs] [candidates]\n", argv[0]);
 	return 1;
 }
