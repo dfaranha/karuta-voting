@@ -854,6 +854,33 @@ static void batch_witness(lnp_batch_t *lb, int b, const int *perm,
 	ring_clear(g);
 }
 
+/* KARUTA_DEBUG_HASH=1 (diagnostics): fingerprints of the challenges and of
+ * what they hash, so that a prover's and a verifier's can be compared */
+static void debug_hashes(const char *who, const uint8_t H0[32], const uint8_t H1[32],
+		const uint8_t H2[32], const bgv_ct_t *in, const bgv_ct_t *out, int tau,
+		const shuffle_proof_t *pf) {
+	if (!getenv("KARUTA_DEBUG_HASH")) return;
+	SHA256Context a, b, c, d, e;
+	uint8_t ha[32], hb[32], hc[32], hd[32], he[32];
+	SHA256Reset(&a); SHA256Reset(&b); SHA256Reset(&c); SHA256Reset(&d); SHA256Reset(&e);
+	for (int i = 0; i < pf->nb; i++) {
+		hash_coeffs(&a, blk(pf->tA1, i, N_TA), N_TA);
+		hash_coeffs(&b, blk(pf->tB, i, N_TB), PARAMS->tbox->l);
+	}
+	for (int j = 1; j < tau; j++) hash_nmod(&c, pf->v[j]);
+	for (int i = 0; i < tau; i++) { hash_ct(&d, &in[i]); hash_ct(&e, &out[i]); }
+	SHA256Result(&a, ha); SHA256Result(&b, hb); SHA256Result(&c, hc);
+	SHA256Result(&d, hd); SHA256Result(&e, he);
+	const uint8_t *hs[8] = { H0, H1, H2, ha, hb, hc, hd, he };
+	const char *nm[8] = { "H0", "H1", "H2", "tA1", "tB", "v", "in", "out" };
+	fprintf(stderr, "hashes (%s):", who);
+	for (int k = 0; k < 8; k++) {
+		fprintf(stderr, " %s=", nm[k]);
+		for (int j = 0; j < 6; j++) fprintf(stderr, "%02x", hs[k][j]);
+	}
+	fprintf(stderr, "\n");
+}
+
 /* KARUTA_PROGRESS=1: a line on stderr per 1% of each pass over the
  * batches, for following long runs. */
 static void progress(const char *pass, int b, int nb) {
@@ -1000,10 +1027,14 @@ int shuffle_prove(bgv_ct_t *out, shuffle_proof_t *pf, const bgv_ct_t *in,
 
 	T_LAP(T_V);
 	hash_H2(H2, H1, pf);
+	debug_hashes("prover", H0, H1, H2, in, out, tau, pf);
 	/* streamed: the commitments and the v_j are final, so they go out first */
 	if (pf->rf) ok = put_head(pf->rf, pf);
+	/* KARUTA_PROVE_HEAD_ONLY=1 (diagnostics): no LNP proofs, the proof file
+	 * holds only its head (the outputs are still written) */
+	const int nb_prove = getenv("KARUTA_PROVE_HEAD_ONLY") ? 0 : nb;
 	/* One LNP proof per batch. */
-	for (int b = 0; b < nb && ok; b++) {
+	for (int b = 0; b < nb_prove && ok; b++) {
 		batch_stmt_t st;
 		uint8_t Hb[32];
 
@@ -1077,6 +1108,7 @@ int shuffle_verify(const bgv_ct_t *out, const shuffle_proof_t *pf,
 		nmod_poly_neg(pf->v[tau], pf->v[tau]);
 	}
 	hash_H2(H2, H1, pf);
+	debug_hashes("verifier", H0, H1, H2, in, out, tau, pf);
 	T_LAP(T_V_CHAL);
 	/* diagnostics: KARUTA_VERIFY_SAMPLE=k checks the LNP proof of every k-th
 	 * batch only (all are still read) and goes on after a rejection,
