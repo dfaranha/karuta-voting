@@ -2,7 +2,7 @@
 // 
 // protocol is statistically complete with correctness error >= 1 - 2^(-3)
 // protocol is simulatable under MLWE(16,20,[-1,1])
-// protocol is knowledge-sound with knowledge error <= 2^(-127.0) under MSIS(10,108,2^(33.340901))
+// protocol is knowledge-sound with knowledge error <= 2^(-127.0) under MSIS(10,108,2^(33.446658))
 // 
 // Ring
 // degree d = 128
@@ -10,7 +10,7 @@
 // factors q = q1
 // 
 // Compression
-// D = 11
+// D = 12
 // gamma = 886556, log(gamma) ~ 19.757852
 // 
 // Dimensions of secrets
@@ -44,12 +44,12 @@
 // 
 // Security
 // MSIS dimension: 10
-// MSIS root hermite factor: 1.0036773
+// MSIS root hermite factor: 1.0037007
 // MLWE dimension: 16
 // MLWE root hermite factor: 1.0035838
 // 
 // Proof size
-// ~ 42.4921875000000 KiB
+// ~ 42.3359375000000 KiB
 // 
 // 50 bit moduli for degree 128: [1125899906840833, 1125899906826241]
 // bit length of products: [49, 99]
@@ -68,11 +68,11 @@ static const limb_t shuffle_n256_w2_params_gamma_limbs[] = {886556UL};
 static const int_t shuffle_n256_w2_params_gamma = {{(limb_t *)shuffle_n256_w2_params_gamma_limbs, 1, 0}};
 static const limb_t shuffle_n256_w2_params_gammaby2_limbs[] = {443278UL};
 static const int_t shuffle_n256_w2_params_gammaby2 = {{(limb_t *)shuffle_n256_w2_params_gammaby2_limbs, 1, 0}};
-static const limb_t shuffle_n256_w2_params_pow2D_limbs[] = {2048UL};
+static const limb_t shuffle_n256_w2_params_pow2D_limbs[] = {4096UL};
 static const int_t shuffle_n256_w2_params_pow2D = {{(limb_t *)shuffle_n256_w2_params_pow2D_limbs, 1, 0}};
-static const limb_t shuffle_n256_w2_params_pow2Dby2_limbs[] = {1024UL};
+static const limb_t shuffle_n256_w2_params_pow2Dby2_limbs[] = {2048UL};
 static const int_t shuffle_n256_w2_params_pow2Dby2 = {{(limb_t *)shuffle_n256_w2_params_pow2Dby2_limbs, 1, 0}};
-static const limb_t shuffle_n256_w2_params_Bsq_limbs[] = {335821999750401UL, 0UL};
+static const limb_t shuffle_n256_w2_params_Bsq_limbs[] = {419715337816512UL, 0UL};
 static const int_t shuffle_n256_w2_params_Bsq = {{(limb_t *)shuffle_n256_w2_params_Bsq_limbs, 2, 0}};
 static const limb_t shuffle_n256_w2_params_scM1_limbs[] = {9722307477721866522UL, 2453500832905384833UL, 2UL};
 static const int_t shuffle_n256_w2_params_scM1 = {{(limb_t *)shuffle_n256_w2_params_scM1_limbs, 3, 0}};
@@ -112,10 +112,10 @@ static const int_t shuffle_n256_w2_params_Ppmodq_1 = {{(limb_t *)shuffle_n256_w2
 static const int_srcptr shuffle_n256_w2_params_l2Bsq[] = {shuffle_n256_w2_params_l2Bsq0, shuffle_n256_w2_params_l2Bsq1};
 static const int_srcptr shuffle_n256_w2_params_Ppmodq[] = {shuffle_n256_w2_params_Ppmodq_0, shuffle_n256_w2_params_Ppmodq_1};
 static const polyring_t shuffle_n256_w2_params_ring = {{shuffle_n256_w2_params_q, 128, 41, 7, moduli_d128, 2, shuffle_n256_w2_params_Pmodq, shuffle_n256_w2_params_Ppmodq, shuffle_n256_w2_params_inv2}};
-static const dcompress_params_t shuffle_n256_w2_params_dcomp = {{ shuffle_n256_w2_params_q, shuffle_n256_w2_params_qminus1, shuffle_n256_w2_params_m, shuffle_n256_w2_params_mby2, shuffle_n256_w2_params_gamma, shuffle_n256_w2_params_gammaby2, shuffle_n256_w2_params_pow2D, shuffle_n256_w2_params_pow2Dby2, 11, 1, 22 }};
+static const dcompress_params_t shuffle_n256_w2_params_dcomp = {{ shuffle_n256_w2_params_q, shuffle_n256_w2_params_qminus1, shuffle_n256_w2_params_m, shuffle_n256_w2_params_mby2, shuffle_n256_w2_params_gamma, shuffle_n256_w2_params_gammaby2, shuffle_n256_w2_params_pow2D, shuffle_n256_w2_params_pow2Dby2, 12, 1, 22 }};
 static const abdlop_params_t shuffle_n256_w2_params_tbox = {{ shuffle_n256_w2_params_ring, shuffle_n256_w2_params_dcomp, 74, 36, 4, 6, 10, shuffle_n256_w2_params_Bsq, 1, 2, 3, 59, 1, 16, shuffle_n256_w2_params_scM1, shuffle_n256_w2_params_stdev1sq, 2, 11, shuffle_n256_w2_params_scM2, shuffle_n256_w2_params_stdev2sq}};
 static const abdlop_params_t shuffle_n256_w2_params_quad_eval_ = {{ shuffle_n256_w2_params_ring, shuffle_n256_w2_params_dcomp, 74, 36, 7, 3, 10, shuffle_n256_w2_params_Bsq, 1, 2, 3, 59, 1, 16, shuffle_n256_w2_params_scM1, shuffle_n256_w2_params_stdev1sq, 2, 11, shuffle_n256_w2_params_scM2, shuffle_n256_w2_params_stdev2sq}};
 static const abdlop_params_t shuffle_n256_w2_params_quad_many_ = {{ shuffle_n256_w2_params_ring, shuffle_n256_w2_params_dcomp, 74, 36, 9, 1, 10, shuffle_n256_w2_params_Bsq, 1, 2, 3, 59, 1, 16, shuffle_n256_w2_params_scM1, shuffle_n256_w2_params_stdev1sq, 2, 11, shuffle_n256_w2_params_scM2, shuffle_n256_w2_params_stdev2sq}};
 static const lnp_quad_eval_params_t shuffle_n256_w2_params_quad_eval = {{ shuffle_n256_w2_params_quad_eval_, shuffle_n256_w2_params_quad_many_, 4}};
-static const lnp_tbox_params_t shuffle_n256_w2_params = {{ shuffle_n256_w2_params_tbox, shuffle_n256_w2_params_quad_eval, 4, shuffle_n256_w2_params_n, 0, 2, 74, 2, 12, shuffle_n256_w2_params_scM3, shuffle_n256_w2_params_stdev3sq, 2, 6, shuffle_n256_w2_params_scM4, shuffle_n256_w2_params_stdev4sq, shuffle_n256_w2_params_Bz3sqr, shuffle_n256_w2_params_Bz4, &shuffle_n256_w2_params_l2Bsq[0], shuffle_n256_w2_params_inv4, 43512UL }};
+static const lnp_tbox_params_t shuffle_n256_w2_params = {{ shuffle_n256_w2_params_tbox, shuffle_n256_w2_params_quad_eval, 4, shuffle_n256_w2_params_n, 0, 2, 74, 2, 12, shuffle_n256_w2_params_scM3, shuffle_n256_w2_params_stdev3sq, 2, 6, shuffle_n256_w2_params_scM4, shuffle_n256_w2_params_stdev4sq, shuffle_n256_w2_params_Bz3sqr, shuffle_n256_w2_params_Bz4, &shuffle_n256_w2_params_l2Bsq[0], shuffle_n256_w2_params_inv4, 43352UL }};
 

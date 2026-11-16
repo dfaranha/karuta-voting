@@ -23,4 +23,4 @@ l = W * N / d               # D_i in the BDLOP part: lc = 4
 kmlwe_fixed = 16
 kmsis_fixed = 10
 gamma_fixed = 886556
-D_fixed = 11
+D_fixed = 12

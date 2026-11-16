@@ -22,7 +22,7 @@ l = 0
 kmlwe_fixed = 16
 kmsis_fixed = 10
 gamma_fixed = 886556
-D_fixed = 11
+D_fixed = 12
 
 # The ballot proof runs under the shuffle proof's ABDLOP key (one key for the
 # election, as Section 4 describes): it uses the key's first m1 columns of

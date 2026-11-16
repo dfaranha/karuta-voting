@@ -10,9 +10,9 @@
 
 #include <stdint.h>
 
-/* FLINT 3 renamed these, deprecating the old spellings. */
+/* FLINT 3.2 renamed these, deprecating the old spellings. */
 #include <flint/flint.h>
-#if !defined(__FLINT_RELEASE) || __FLINT_RELEASE < 30000
+#if !defined(__FLINT_RELEASE) || __FLINT_RELEASE < 30200
 #define flint_rand_init 	flint_randinit
 #define flint_rand_clear 	flint_randclear
 #define flint_rand_set_seed 	flint_randseed
