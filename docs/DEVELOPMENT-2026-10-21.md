@@ -1,6 +1,6 @@
 # Development log: the previous design (draft of 2026-10-21)
 
-This is the README as it stood for the implementation of the paper's previous draft, tagged `draft-2026-10-21`: q = 2^37 − 571, Π_Shuffle with W_S = 2, one ciphertext per Π_TShort proof, and conversion pairs r′ = 3u + d. Its measurements, step-by-step optimisation tables, alternatives and extrapolations were made on that design, between 2026-10-19 and 2026-10-24. The current design and its figures are in the main `README.md`; the MPC techniques described here carry over unchanged unless the README says otherwise.
+This is the README as it stood for the implementation of the paper's previous draft, tagged `draft-2026-10-21`: q = 2^37 − 571, Π_Shuffle with W_S = 2, one ciphertext per Π_TShort proof, and conversion pairs r′ = 3u + d. Its measurements, step-by-step optimisation tables, alternatives and extrapolations were made on that design, between 2026-10-19 and 2026-10-24. The current design and its figures are in `docs/DEVELOPMENT-2026-10-28.md`; the MPC techniques described here carry over unchanged unless the README says otherwise.
 
 To rebuild this design: `git checkout draft-2026-10-21`, then follow its README.
 
