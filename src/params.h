@@ -1,8 +1,8 @@
 /**
  * @file
  *
- * Parameters of the mix-net, as fixed in Section 7.1, Appendix E and Table 2
- * of the paper (draft of 2026-10-28).
+ * Parameters of the mix-net, as fixed in Section 7.1, Appendix E and Table 3
+ * of the paper.
  */
 
 #ifndef PARAMS_H
@@ -34,11 +34,11 @@
 #endif
 /* Degree of each CRT factor. */
 #define HALF 	(RING_N / 2)
-/* The divisor of q - 1 used by the LNP proof compression (Table 2). */
+/* The divisor of q - 1 used by the LNP proof compression (Table 3). */
 #define GAMMA 	886556
 
 /* BGV: module rank k, plaintext modulus p, CBD_1 secrets and noise. k N =
- * 2048 keeps MLWE_(8,9) at 2^131.5 (Table 2). */
+ * 2048 keeps MLWE_(8,9) at 2^131.5 (Table 3). */
 #define BGV_K 		8
 #define BGV_P 		3
 #define B_KEY 	1

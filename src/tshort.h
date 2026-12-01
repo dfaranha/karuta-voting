@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-/* Table 2: W_D = 32, omega = 37, B'_K = 2^21, B'_C = 2^36, m0 = 51, n_Y =
+/* Table 3: W_D = 32, omega = 37, B'_K = 2^21, B'_C = 2^36, m0 = 51, n_Y =
  * k + W_D = 40 message rows and rho = 3 binding rows (kappa_Y = m0 - rho -
  * n_Y = 8). */
 #define TS_WD 		32

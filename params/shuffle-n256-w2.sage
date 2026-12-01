@@ -1,6 +1,6 @@
-# Pi_Shuffle, one LNP proof per batch of W_S = 2 messages (Section 5, Table 2
-# of the 2026-10-28 draft: N = 256, k = 8). Ajtai part s1 = (g~_i || e_i) for
-# i in the batch; BDLOP part (D_i).
+# Pi_Shuffle, one LNP proof per batch of W_S = 2 messages (Section 5, Table 3:
+# N = 256, k = 8). Ajtai part s1 = (g~_i || e_i) for i in the batch; BDLOP
+# part (D_i).
 name = "shuffle_n256_w2_params"
 
 W = 2
@@ -19,7 +19,7 @@ m1 = nbin + sum(n)          # 72; LaZer adds the W slack polynomials (Z = W): 74
 alpha = sqrt(W * (Be^2 + N))   # ||s1||, the paper's (W (B_e^2 + N + d))^(1/2) less the slack
 l = W * N / d               # D_i in the BDLOP part: lc = 4
 
-# The paper fixes these with the lattice estimator (Table 2).
+# The paper fixes these with the lattice estimator (Table 3).
 kmlwe_fixed = 16
 kmsis_fixed = 10
 gamma_fixed = 886556

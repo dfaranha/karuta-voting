@@ -1,0 +1,3 @@
+#!/bin/sh
+# AVX2 ceiling: no AVX-512 code from -march=native (see eval/env.sh)
+exec /usr/bin/clang++ "$@" -mno-avx512f

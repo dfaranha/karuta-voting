@@ -24,7 +24,7 @@
 #include <flint/nmod.h>
 
 #include "lazer.h"
-/* The generated parameters: params/shuffle-n256-w2.sage, Table 2 of the paper
+/* The generated parameters: params/shuffle-n256-w2.sage, Table 3 of the paper
  * (N = 256, W_S = 2, q = 2^41 - 1035). They need the LaZer submodule's fixes
  * (third_party/PATCHES-lazer.md) for proofs without an approximate
  * infinity-norm part. Another set can be selected with

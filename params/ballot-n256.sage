@@ -1,6 +1,6 @@
-# Pi_Ballot (Section 4) at the 2026-10-28 draft's ring and modulus (N = 256,
-# k = 8, q = 2^41 - 1035): s1 = (m+ || m- || e), only the Ajtai part, under a
-# key of its own (lc = 0; Appendix E).
+# Pi_Ballot (Section 4) at the ring and modulus of Table 3 (N = 256,
+# k = 8, q = 2^41 - 1035): s1 = (m+ || m- || e), only the Ajtai part, under
+# the shuffle's ABDLOP key (lc = 0; Appendix E).
 name = "ballot_n256_params"
 
 N = 256
@@ -18,7 +18,7 @@ m1 = nbin + sum(n)          # 38; LaZer adds the slack polynomial: 39
 alpha = sqrt(Be^2 + N)      # ||m+||^2 + ||m-||^2 <= N
 l = 0
 
-# The shuffle's choices (Table 2); binding is checked in sweep/calibrate41v2.py.
+# The shuffle's choices (Table 3), whose security levels the paper gives.
 kmlwe_fixed = 16
 kmsis_fixed = 10
 gamma_fixed = 886556
