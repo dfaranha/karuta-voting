@@ -1,0 +1,56 @@
+== key generation (trustees)
+trustee 0: MPC guaranteed output delivery (robust Shamir, t = 1); key generation 659.9 ms (shared bits 638.5 ms); key written
+== voting and mixing (tau = 1000)
+voters: 1000 ballots, all proofs verify; per ballot: encrypt and prove 0.148 s, verify 0.057 s; ciphertext 11808 bytes, proof 28904 bytes
+mix server 1: shuffle and prove 135.06 s, verify 61.43 s, verifies; proof 22986688 bytes (22987 per ballot)
+mix server 2: shuffle and prove 134.95 s, verify 61.46 s, verifies; proof 22986688 bytes (22987 per ballot)
+mix server 3: shuffle and prove 132.97 s, verify 61.45 s, verifies; proof 22986688 bytes (22987 per ballot)
+mix server 4: shuffle and prove 125.84 s, verify 50.07 s, verifies; proof 22986688 bytes (22987 per ballot)
+mix-net: 4 servers, per ballot and server: prove 0.132 s, verify 0.059 s, proof 22987 bytes plus the output ciphertext
+== verification of the board
+board: public key agreed by enough trustees
+board: credentials are the eligible voters', each once
+board: 1000 ballot proofs verify
+board: mix server 1: shuffle proof verifies
+board: mix server 2: shuffle proof verifies
+board: mix server 3: shuffle proof verifies
+board: mix server 4: shuffle proof verifies
+board: mixed.bin is the last server's output
+board: verified (293.9 s)
+== decryption (trustees)
+trustees: 4, threshold 1, q = 2199023254517, MPC: guaranteed output delivery (robust Shamir, t = 1)
+conversion pairs: 256256 in 20977.1 ms (302194 proposed, 0.082 ms per pair, made in windows of 256 ciphertexts)
+Pi*_ModConv: 1000 ciphertexts, 1000 attempts, 0.17 ms online per ciphertext, plaintexts written
+Pi_TShort: 50 attempts for 1000 ciphertexts in 32 batches of up to 32 (expected 1.39 per full batch), 43.3 ms per ciphertext (of which comparison masks 16.2 ms), proof 52453 bytes per full batch (1639 per ciphertext), all proofs verify, wrong plaintexts rejected
+decryption per ciphertext (Pi*_ModConv and Pi_TShort): 44 ms, of which preprocessing 27 ms and online 17 ms; plus conversion pairs 21 ms per ciphertext, made in advance
+CheckBound: 13.0 rounds and 968208 products per call (50 calls)
+Pi_TShort per attempt: bits for y, r 223 ms, commit/open t 36 ms, CheckBound 278 ms, comparison masks 324 ms; final openings 0 ms per ciphertext (batch size 1000000)
+== check
+trustee 0: decryption proofs: all verify; tally: candidate 0: 131; candidate 1: 128; candidate 2: 117; candidate 3: 120; candidate 4: 112; candidate 5: 131; candidate 6: 119; candidate 7: 142; invalid ballots: 0; the decrypted ballots are exactly the votes cast
+trustee 1: decryption proofs: all verify; tally: candidate 0: 131; candidate 1: 128; candidate 2: 117; candidate 3: 120; candidate 4: 112; candidate 5: 131; candidate 6: 119; candidate 7: 142; invalid ballots: 0; the decrypted ballots are exactly the votes cast
+trustee 2: decryption proofs: all verify; tally: candidate 0: 131; candidate 1: 128; candidate 2: 117; candidate 3: 120; candidate 4: 112; candidate 5: 131; candidate 6: 119; candidate 7: 142; invalid ballots: 0; the decrypted ballots are exactly the votes cast
+trustee 3: decryption proofs: all verify; tally: candidate 0: 131; candidate 1: 128; candidate 2: 117; candidate 3: 120; candidate 4: 112; candidate 5: 131; candidate 6: 119; candidate 7: 142; invalid ballots: 0; the decrypted ballots are exactly the votes cast
+wall clock: key generation 0.8 s, voting and mixing 969.0 s, verification of the board 294.0 s, decryption 66.9 s (0.1 s per ballot)
+	Command being timed: "bash -c scripts/e2e.sh 1000 build/election 8"
+	User time (seconds): 1397.87
+	System time (seconds): 151.59
+	Percent of CPU this job got: 115%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 22:15.77
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 583452
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 80357075
+	Voluntary context switches: 123198
+	Involuntary context switches: 3373
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 392176
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

@@ -5,9 +5,8 @@ paper "Karuta: Lattice-Based Re-Encryption Mix-Nets Without Noise Flooding":
 a complete election, from the voters' ballots through four mix servers to the
 trustees' threshold decryption.
 
-The version submitted with the paper, with the raw output of the runs it
-reports, is the paper's artifact; it vendors LaZer and MP-SPDZ instead of using
-submodules. The original plan and map of reused code are in
+The version submitted with the paper is the paper's artifact, which vendors
+LaZer and MP-SPDZ instead of using submodules. The original plan and map of reused code are in
 `BUILDING-BLOCKS.md`.
 
 ## Layout
@@ -30,6 +29,7 @@ submodules. The original plan and map of reused code are in
   lattice-estimator; our changes to LaZer and MP-SPDZ are listed in
   `PATCHES-*.md`.
 - `eval/`: the evaluation scripts.
+- `results/`: raw output of the runs reported in the paper.
 
 ## Requirements
 
@@ -81,9 +81,8 @@ To regenerate a parameter header:
 
 ## Mapping to the paper
 
-All numbers in Section 7.2 come from the `results/` directory of the paper's
-artifact; `eval/summary.py <log>` extracts them, from those logs or from new
-ones in `results-new/`.
+All numbers in Section 7.2 come from `results/`; `eval/summary.py <log>`
+extracts them, from those logs or from new ones in `results-new/`.
 
 | Paper | File in `results/` |
 |---|---|

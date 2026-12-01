@@ -1,0 +1,56 @@
+== key generation (trustees)
+trustee 0: MPC guaranteed output delivery (robust Shamir, t = 1); key generation 591.0 ms (shared bits 587.8 ms); key written
+== voting and mixing (tau = 256)
+voters: 256 ballots, all proofs verify; per ballot: encrypt and prove 0.139 s, verify 0.057 s; ciphertext 11808 bytes, proof 28104 bytes
+mix server 1: shuffle and prove 31.62 s, verify 13.88 s, verifies; proof 5904096 bytes (23063 per ballot)
+mix server 2: shuffle and prove 32.56 s, verify 13.89 s, verifies; proof 5904096 bytes (23063 per ballot)
+mix server 3: shuffle and prove 32.05 s, verify 13.90 s, verifies; proof 5904096 bytes (23063 per ballot)
+mix server 4: shuffle and prove 31.87 s, verify 13.90 s, verifies; proof 5904096 bytes (23063 per ballot)
+mix-net: 4 servers, per ballot and server: prove 0.125 s, verify 0.054 s, proof 23063 bytes plus the output ciphertext
+== verification of the board
+board: public key agreed by enough trustees
+board: credentials are the eligible voters', each once
+board: 256 ballot proofs verify
+board: mix server 1: shuffle proof verifies
+board: mix server 2: shuffle proof verifies
+board: mix server 3: shuffle proof verifies
+board: mix server 4: shuffle proof verifies
+board: mixed.bin is the last server's output
+board: verified (75.0 s)
+== decryption (trustees)
+trustees: 4, threshold 1, q = 2199023254517, MPC: guaranteed output delivery (robust Shamir, t = 1)
+conversion pairs: 65792 in 5948.1 ms (77586 proposed, 0.090 ms per pair, made in windows of 256 ciphertexts)
+Pi*_ModConv: 256 ciphertexts, 256 attempts, 0.16 ms online per ciphertext, plaintexts written
+Pi_TShort: 11 attempts for 256 ciphertexts in 8 batches of up to 32 (expected 1.39 per full batch), 15.4 ms per ciphertext (of which comparison masks 0.0 ms), proof 52453 bytes per full batch (1639 per ciphertext), all proofs verify, wrong plaintexts rejected
+decryption with material made 256 ciphertexts ahead: online 16 ms per ciphertext (366 ms per Pi_TShort attempt); preprocessing 9001 ms in all, 35 ms per ciphertext as run, for 17.0 attempts' worth (11 used): 529 ms per attempt, so 23 ms per ciphertext at 1.39 attempts per batch of 32, plus conversion pairs 23 ms; 1 of 8 batches still generated on demand (20 ms, excluded from online)
+CheckBound: 13.0 rounds and 992070 products per call (11 calls)
+Pi_TShort per attempt: bits for y, r 9 ms, commit/open t 38 ms, CheckBound 305 ms, comparison masks 0 ms; final openings 0 ms per ciphertext (batch size 1000000)
+== check
+trustee 0: decryption proofs: all verify; tally: candidate 0: 37; candidate 1: 33; candidate 2: 33; candidate 3: 30; candidate 4: 38; candidate 5: 30; candidate 6: 22; candidate 7: 33; invalid ballots: 0; the decrypted ballots are exactly the votes cast
+trustee 1: decryption proofs: all verify; tally: candidate 0: 37; candidate 1: 33; candidate 2: 33; candidate 3: 30; candidate 4: 38; candidate 5: 30; candidate 6: 22; candidate 7: 33; invalid ballots: 0; the decrypted ballots are exactly the votes cast
+trustee 2: decryption proofs: all verify; tally: candidate 0: 37; candidate 1: 33; candidate 2: 33; candidate 3: 30; candidate 4: 38; candidate 5: 30; candidate 6: 22; candidate 7: 33; invalid ballots: 0; the decrypted ballots are exactly the votes cast
+trustee 3: decryption proofs: all verify; tally: candidate 0: 37; candidate 1: 33; candidate 2: 33; candidate 3: 30; candidate 4: 38; candidate 5: 30; candidate 6: 22; candidate 7: 33; invalid ballots: 0; the decrypted ballots are exactly the votes cast
+wall clock: key generation 0.7 s, voting and mixing 234.1 s, verification of the board 75.0 s, decryption 19.7 s (0.1 s per ballot)
+	Command being timed: "bash -c KARUTA_PORT=15000 KARUTA_PREP_AHEAD=256 scripts/e2e.sh 256 build/election 8"
+	User time (seconds): 362.81
+	System time (seconds): 33.68
+	Percent of CPU this job got: 119%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 5:30.83
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 533760
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 15619583
+	Voluntary context switches: 38678
+	Involuntary context switches: 3039
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 267448
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

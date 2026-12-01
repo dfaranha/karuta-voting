@@ -1,0 +1,32 @@
+trustees: 4, threshold 1, q = 2199023254517, MPC: guaranteed output delivery (robust Shamir, t = 1)
+robust: eliminated {}; 0 openings corrected locally, 0 complaints, 0 shares published, 0 dealers disqualified, 0 failed product checks, 0 bad coin openings, 0 missing broadcasts, 0 peers silent; 49481 rounds; consumed 0 triples and 1057517876 bits; 0 lean openings reopened; 0 PRSS sets dropped; 1265995572 products in fast regions, 0 regions recomputed; sent 27591.5 MB (random sharings 0.0, products 0.0, opening squares for bits 10845.1, Beaver openings 0.0, other openings 3768.6, fast products 12977.8); unit costs: 10.251 bytes per square opened (1058000000), 10.251 bytes per fast product (1265995572); rounds by purpose: random sharings 3, products 0, bits 3174, Beaver 0, other 35772, fast 10532
+keygen: 652.7 ms (shared bits 648.0 ms), b opened
+conversion pairs: 4194560 in 350684.8 ms (4946478 proposed, 0.084 ms per pair, made in windows of 256 ciphertexts)
+Pi*_ModConv: 16384 ciphertexts, 16384 attempts, 2.68 ms online per ciphertext, all plaintexts correct
+Pi_TShort: 727 attempts for 16384 ciphertexts in 512 batches of up to 32 (expected 1.39 per full batch), 41.8 ms per ciphertext (of which comparison masks 15.5 ms), proof 52453 bytes per full batch (1639 per ciphertext), all proofs verify, wrong plaintexts rejected
+decryption per ciphertext (Pi*_ModConv and Pi_TShort): 45 ms, of which preprocessing 25 ms and online 19 ms; plus conversion pairs 21 ms per ciphertext, made in advance
+CheckBound: 13.0 rounds and 992064 products per call (727 calls)
+Pi_TShort per attempt: bits for y, r 229 ms, commit/open t 38 ms, CheckBound 320 ms, comparison masks 350 ms; final openings 0 ms per ciphertext (batch size 1000000)
+	Command being timed: "env KARUTA_TIMEOUT=600 scripts/run-trustees.sh 4 16384 15000"
+	User time (seconds): 4756.42
+	System time (seconds): 748.00
+	Percent of CPU this job got: 418%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 21:54.79
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 584340
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 1
+	Minor (reclaiming a frame) page faults: 167087650
+	Voluntary context switches: 3171164
+	Involuntary context switches: 25025
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 1672
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

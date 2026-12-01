@@ -1,0 +1,56 @@
+== key generation (trustees)
+trustee 0: MPC guaranteed output delivery (robust Shamir, t = 1); key generation 606.5 ms (shared bits 603.9 ms); key written
+== voting and mixing (tau = 16384)
+voters: 16384 ballots, all proofs verify; per ballot: encrypt and prove 0.142 s, verify 0.056 s; ciphertext 11808 bytes, proof 28104 bytes
+mix server 1: shuffle and prove 2079.28 s, verify 843.89 s, verifies; proof 377944800 bytes (23068 per ballot)
+mix server 2: shuffle and prove 2099.67 s, verify 845.02 s, verifies; proof 377944800 bytes (23068 per ballot)
+mix server 3: shuffle and prove 2113.07 s, verify 845.73 s, verifies; proof 377944800 bytes (23068 per ballot)
+mix server 4: shuffle and prove 2108.72 s, verify 845.76 s, verifies; proof 377944800 bytes (23068 per ballot)
+mix-net: 4 servers, per ballot and server: prove 0.128 s, verify 0.052 s, proof 23068 bytes plus the output ciphertext
+== verification of the board
+board: public key agreed by enough trustees
+board: credentials are the eligible voters', each once
+board: 16384 ballot proofs verify
+board: mix server 1: shuffle proof verifies
+board: mix server 2: shuffle proof verifies
+board: mix server 3: shuffle proof verifies
+board: mix server 4: shuffle proof verifies
+board: mixed.bin is the last server's output
+board: verified (5080.2 s)
+== decryption (trustees)
+trustees: 4, threshold 1, q = 2199023254517, MPC: guaranteed output delivery (robust Shamir, t = 1)
+conversion pairs: 4194560 in 370669.8 ms (4945506 proposed, 0.088 ms per pair)
+Pi*_ModConv: 16384 ciphertexts, 16384 attempts, 1.64 ms online per ciphertext, plaintexts written
+Pi_TShort: 713 attempts for 16384 ciphertexts in 512 batches of up to 32 (expected 1.39 per full batch), 41.2 ms per ciphertext (of which comparison masks 15.1 ms), proof 52453 bytes per full batch (1639 per ciphertext), all proofs verify, wrong plaintexts rejected
+decryption per ciphertext (Pi*_ModConv and Pi_TShort): 43 ms, of which preprocessing 25 ms and online 18 ms; plus conversion pairs 23 ms per ciphertext, made in advance
+CheckBound: 13.0 rounds and 992034 products per call (713 calls)
+Pi_TShort per attempt: bits for y, r 234 ms, commit/open t 40 ms, CheckBound 323 ms, comparison masks 347 ms; final openings 0 ms per ciphertext (batch size 1000000)
+== check
+trustee 0: decryption proofs: all verify; tally: candidate 0: 2124; candidate 1: 2019; candidate 2: 2017; candidate 3: 2013; candidate 4: 2019; candidate 5: 2058; candidate 6: 2083; candidate 7: 2051; invalid ballots: 0; the decrypted ballots are exactly the votes cast
+trustee 1: decryption proofs: all verify; tally: candidate 0: 2124; candidate 1: 2019; candidate 2: 2017; candidate 3: 2013; candidate 4: 2019; candidate 5: 2058; candidate 6: 2083; candidate 7: 2051; invalid ballots: 0; the decrypted ballots are exactly the votes cast
+trustee 2: decryption proofs: all verify; tally: candidate 0: 2124; candidate 1: 2019; candidate 2: 2017; candidate 3: 2013; candidate 4: 2019; candidate 5: 2058; candidate 6: 2083; candidate 7: 2051; invalid ballots: 0; the decrypted ballots are exactly the votes cast
+trustee 3: decryption proofs: all verify; tally: candidate 0: 2124; candidate 1: 2019; candidate 2: 2017; candidate 3: 2013; candidate 4: 2019; candidate 5: 2058; candidate 6: 2083; candidate 7: 2051; invalid ballots: 0; the decrypted ballots are exactly the votes cast
+wall clock: key generation 0.7 s, voting and mixing 15042.4 s, verification of the board 5080.3 s, decryption 1107.7 s (0.1 s per ballot)
+	Command being timed: "bash -c KARUTA_PORT=15000 KARUTA_TIMEOUT=600 scripts/e2e.sh 16384 build/election 8"
+	User time (seconds): 22616.76
+	System time (seconds): 2292.66
+	Percent of CPU this job got: 116%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 5:55:05
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 27017248
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 10
+	Minor (reclaiming a frame) page faults: 1117469114
+	Voluntary context switches: 2910828
+	Involuntary context switches: 160659
+	Swaps: 0
+	File system inputs: 992
+	File system outputs: 17010400
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
