@@ -6,8 +6,7 @@ a complete election, from the voters' ballots through four mix servers to the
 trustees' threshold decryption.
 
 The version submitted with the paper is the paper's artifact, which vendors
-LaZer and MP-SPDZ instead of using submodules. The original plan and map of reused code are in
-`BUILDING-BLOCKS.md`.
+LaZer and MP-SPDZ instead of using submodules.
 
 ## Layout
 
