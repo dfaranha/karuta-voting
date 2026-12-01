@@ -7,9 +7,8 @@ trustees' threshold decryption.
 
 The version submitted with the paper, with the raw output of the runs it
 reports, is the paper's artifact; it vendors LaZer and MP-SPDZ instead of using
-submodules. The development logs of the paper's drafts
-are in `docs/` (`DEVELOPMENT-2026-10-28.md` for the submitted design), and the
-original plan and map of reused code in `BUILDING-BLOCKS.md`.
+submodules. The original plan and map of reused code are in
+`BUILDING-BLOCKS.md`.
 
 ## Layout
 
